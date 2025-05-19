@@ -19,10 +19,12 @@ from franka_env.envs.wrappers import (
 )
 from franka_env.envs.relative_env import RelativeFrame
 from franka_env.envs.wrappers import Quat2EulerWrapper
+from serl_launcher.wrappers.vla_wrapper import VlaWrapper
 
 
 class RightEnvConfig(DefaultEnvConfig):
     ARM = "dobot"
+    USE_VLA_BASE = True
     CAMERAS = {
         "wrist": "/camera_r/color/image_raw",
         #"front": "/camera_f/color/image_raw",
@@ -106,6 +108,8 @@ class TrainConfig(DefaultTrainingConfig):
         env = RobotRosEnv(
             hz=5, config=RightEnvConfig(), fake_env=fake_env, save_video=save_video
         )
+        if env.config.USE_VLA_BASE:
+            env = VlaWrapper(env)
         if not fake_env:
             env = SpacemouseIntervention(env)
             env = ExpertIntervWrapper(env)

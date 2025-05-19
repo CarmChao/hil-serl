@@ -21,7 +21,7 @@ from franka_env.envs.relative_env import RelativeFrame
 from franka_env.envs.wrappers import Quat2EulerWrapper
 
 
-class RightEnvConfig(DefaultEnvConfig):
+class RobotEnvConfig(DefaultEnvConfig):
     ARM = "right"
     CAMERAS = {
         "wrist": "/wrist/color/image_raw",
@@ -101,10 +101,14 @@ class TrainConfig(DefaultTrainingConfig):
     encoder_type = "resnet-pretrained"
     setup_mode = "single-arm-learned-gripper"
 
+
     def get_environment(self, fake_env=False, save_video=False, classifier=False):
         env = RobotRosEnv(
-            hz=10, config=RightEnvConfig(), fake_env=fake_env, save_video=save_video
+            hz=10, config=RobotEnvConfig(), fake_env=fake_env, save_video=save_video
         )
+
+        if env.config.USE_VLA_BASE:
+            env = VLAWrapper(env)
         if not fake_env:
             env = SpacemouseIntervention(env)
             env = ExpertIntervWrapper(env)

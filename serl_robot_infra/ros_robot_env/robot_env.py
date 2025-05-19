@@ -86,6 +86,7 @@ class DefaultEnvConfig:
     GRIPPER_SLEEP: float = 0.6
     MAX_EPISODE_LENGTH: int = 100
     JOINT_RESET_PERIOD: int = 0
+    USE_VLA_BASE: bool = False
 
 
 ##############################################################################
@@ -118,6 +119,7 @@ class RobotRosEnv(gym.Env):
         self.curr_vel = np.full(6, 0.0, dtype=np.float32)
         self.curr_gripper_pos = [0.0]
         self.wrist_img = {}
+        self.original_img = {}
         self.cv_bridge = CvBridge()
         self.control_arm = False
         self.resetpos = np.concatenate(
@@ -271,6 +273,7 @@ class RobotRosEnv(gym.Env):
         #rospy.loginfo(f"Image {key} Timestamp: {stamp.secs} nsec: {stamp.nsecs}")
         cv_image = self.cv_bridge.imgmsg_to_cv2(image, desired_encoding="bgr8")
         # print(f"image shape {key} {cv_image.shape}")
+        self.original_img[key] = cv_image
         cropped_rgb = self.config.IMAGE_CROP[key](cv_image) if key in self.config.IMAGE_CROP else  cv_image
         resized = cv2.resize(
             cropped_rgb, self.observation_space["images"][key].shape[:2][::-1]
