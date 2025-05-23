@@ -1,8 +1,7 @@
-from typing import Any
-
 import gymnasium as gym
 import gymnasium.spaces
-import jax
+from typing import Any
+import torch
 
 
 class RemapWrapper(gym.ObservationWrapper):
@@ -31,4 +30,17 @@ class RemapWrapper(gym.ObservationWrapper):
             raise TypeError(f"Unsupported type {type(new_structure)}")
 
     def observation(self, observation):
-        return jax.tree_map(lambda x: observation[x], self.new_structure)
+        # 递归处理树形结构
+        def _remap(struct, obs):
+            if isinstance(struct, dict):
+                return {k: _remap(v, obs) for k, v in struct.items()}
+            elif isinstance(struct, tuple):
+                return tuple(_remap(v, obs) for v in struct)
+            elif isinstance(struct, str):
+                # 确保返回的是torch张量
+                value = obs[struct]
+                return torch.as_tensor(value) if not isinstance(value, torch.Tensor) else value
+            else:
+                raise TypeError(f"Unsupported type {type(struct)}")
+
+        return _remap(self.new_structure, observation)

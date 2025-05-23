@@ -3,15 +3,15 @@ from typing import Optional
 
 import gymnasium as gym
 import gymnasium.spaces
-import jax
 import numpy as np
+import torch
 
 
 def stack_obs(obs):
     dict_list = {k: [dic[k] for dic in obs] for k in obs[0]}
-    return jax.tree_map(
-        lambda x: np.stack(x), dict_list, is_leaf=lambda x: isinstance(x, list)
-    )
+    # 使用torch.stack代替jax.tree_map和np.stack
+    return {k: torch.stack(v) if isinstance(v[0], torch.Tensor) else np.stack(v)
+            for k, v in dict_list.items()}
 
 
 def space_stack(space: gym.Space, repeat: int):
@@ -68,11 +68,23 @@ class ChunkingWrapper(gym.Wrapper):
 
         for i in range(act_exec_horizon):
             obs, reward, done, trunc, info = self.env.step(action[i], *args)
+            # 确保观测值是torch张量
+            if isinstance(obs, dict):
+                obs = {k: torch.as_tensor(v) if not isinstance(v, torch.Tensor) else v
+                      for k, v in obs.items()}
+            else:
+                obs = torch.as_tensor(obs) if not isinstance(obs, torch.Tensor) else obs
             self.current_obs.append(obs)
         return (stack_obs(self.current_obs), reward, done, trunc, info)
 
     def reset(self, **kwargs):
         obs, info = self.env.reset(**kwargs)
+        # 确保初始观测值是torch张量
+        if isinstance(obs, dict):
+            obs = {k: torch.as_tensor(v) if not isinstance(v, torch.Tensor) else v
+                  for k, v in obs.items()}
+        else:
+            obs = torch.as_tensor(obs) if not isinstance(obs, torch.Tensor) else obs
         self.current_obs.extend([obs] * self.obs_horizon)
         return stack_obs(self.current_obs), info
 
@@ -81,5 +93,9 @@ def post_stack_obs(obs, obs_horizon=1):
     if obs_horizon != 1:
         # TODO: Support proper stacking
         raise NotImplementedError("Only obs_horizon=1 is supported for now")
-    obs = {k: v[None] for k, v in obs.items()}
+    if isinstance(obs, dict):
+        obs = {k: v[None] if isinstance(v, torch.Tensor) else np.expand_dims(v, 0)
+              for k, v in obs.items()}
+    else:
+        obs = obs[None] if isinstance(obs, torch.Tensor) else np.expand_dims(obs, 0)
     return obs
