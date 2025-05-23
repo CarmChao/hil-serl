@@ -132,7 +132,6 @@ class ResNetEncoder(nn.Module):
 
         # Use PyTorch's built-in ResNet
         self.resnet = getattr(models, arch)(pretrained=True)
-        self.resnet.conv1 = nn.Conv2d(3, 64, kernel_size=7, stride=2, padding=3, bias=False)
 
         # Remove the final fully connected layer
         self.resnet.fc = nn.Identity()

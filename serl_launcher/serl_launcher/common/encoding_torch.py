@@ -30,7 +30,7 @@ class EncodingWrapper(nn.Module):
 
         if self.use_proprio:
             self.proj = nn.Sequential(
-                nn.Linear(1, proprio_latent_dim),  # Adjusted based on actual input dim
+                nn.Linear(14, proprio_latent_dim),  #TODO: dynamic set dim, Adjusted based on actual input dim
                 nn.LayerNorm(proprio_latent_dim),
                 nn.Tanh()
             )

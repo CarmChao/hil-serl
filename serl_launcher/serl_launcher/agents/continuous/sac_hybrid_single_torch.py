@@ -10,7 +10,7 @@ from collections import OrderedDict
 
 from serl_launcher.common.encoding_torch import EncodingWrapper
 from serl_launcher.common.optimizers import make_optimizer
-from serl_launcher.common.typing import Batch, Data, Params, PRNGKey
+from serl_launcher.common.typing import Batch, Data, Params
 from serl_launcher.networks.actor_critic_nets_torch import (
     Critic,
     Policy,
@@ -36,6 +36,7 @@ class SACAgentHybridSingleArm:
         critic_optimizer: torch.optim.Optimizer,
         grasp_critic_optimizer: torch.optim.Optimizer,
         temperature_optimizer: torch.optim.Optimizer,
+        actions: torch.Tensor,
         # Algorithm config
         discount: float = 0.95,
         soft_target_update_rate: float = 0.005,
@@ -402,7 +403,6 @@ class SACAgentHybridSingleArm:
 
         pretrained_encoder = resnetv1_configs["resnetv1-10-frozen"](
             pre_pooling=True,
-            name="pretrained_encoder",
         )
 
         encoders = {
@@ -411,12 +411,9 @@ class SACAgentHybridSingleArm:
                 num_spatial_blocks=8,
                 bottleneck_dim=256,
                 pretrained_encoder=pretrained_encoder,
-                name=f"encoder_{image_key}",
             )
             for image_key in image_keys
         }
-        else:
-            raise NotImplementedError(f"Unknown encoder type: {encoder_type}")
 
         encoder_def = EncodingWrapper(
             encoder=encoders,
@@ -426,11 +423,12 @@ class SACAgentHybridSingleArm:
         )
 
         # Create networks
-        critic_backbone = partial(MLP, **critic_network_kwargs)
+        critic_backbone = MLP(**critic_network_kwargs)
+        #TODO: ensemblize 2
+        #critic_backbone = ensemblize(critic_backbone, critic_ensemble_size)()
         critic = Critic(
             encoder=encoder_def,
             network=critic_backbone,
-            ensemble_size=critic_ensemble_size,
         )
 
         grasp_critic_backbone = MLP(**grasp_critic_network_kwargs)
@@ -468,6 +466,7 @@ class SACAgentHybridSingleArm:
             critic_optimizer=critic_optimizer,
             grasp_critic_optimizer=grasp_critic_optimizer,
             temperature_optimizer=temperature_optimizer,
+            actions=actions,
             critic_ensemble_size=critic_ensemble_size,
             critic_subsample_size=critic_subsample_size,
             image_keys=image_keys,

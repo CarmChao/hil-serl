@@ -51,10 +51,11 @@ class Critic(nn.Module):
         super().__init__()
         self.encoder = encoder
         self.network = network
+        print(f"network type: {type(self.network)}")
         self.init_final = init_final
 
         # 最后一层初始化
-        self.final_layer = nn.Linear(network.output_dim if hasattr(network, 'output_dim') else network[-1].out_features, 1)
+        self.final_layer = nn.Linear(256, 1)
         if init_final is not None:
             nn.init.uniform_(self.final_layer.weight, -init_final, init_final)
             nn.init.uniform_(self.final_layer.bias, -init_final, init_final)
@@ -83,7 +84,7 @@ class GraspCritic(nn.Module):
         self.output_dim = output_dim
 
         # 最后一层初始化
-        self.final_layer = nn.Linear(network.output_dim if hasattr(network, 'output_dim') else network[-1].out_features, output_dim)
+        self.final_layer = nn.Linear(network.output_dim if hasattr(network, 'output_dim') else network.layers[-1].out_features, output_dim)
         if init_final is not None:
             nn.init.uniform_(self.final_layer.weight, -init_final, init_final)
             nn.init.uniform_(self.final_layer.bias, -init_final, init_final)
@@ -138,14 +139,14 @@ class Policy(nn.Module):
         self.fixed_std = fixed_std
 
         # 均值网络
-        self.mean_layer = nn.Linear(network.output_dim if hasattr(network, 'output_dim') else network[-1].out_features, action_dim)
+        self.mean_layer = nn.Linear(network.output_dim if hasattr(network, 'output_dim') else network.layers[-1].out_features, action_dim)
         default_init()(self.mean_layer.weight)
         nn.init.zeros_(self.mean_layer.bias)
 
         # 标准差网络
         if fixed_std is None:
             if std_parameterization == "exp":
-                self.log_std_layer = nn.Linear(network.output_dim if hasattr(network, 'output_dim') else network[-1].out_features, action_dim)
+                self.log_std_layer = nn.Linear(network.output_dim if hasattr(network, 'output_dim') else network.layers[-1].out_features, action_dim)
                 default_init()(self.log_std_layer.weight)
                 nn.init.zeros_(self.log_std_layer.bias)
             elif std_parameterization == "softplus":

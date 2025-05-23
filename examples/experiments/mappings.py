@@ -9,7 +9,7 @@
 # from experiments.object_handover_agilex.config import (
 #    TrainConfig as ObjectHandoverAgilexTrainConfig,
 # )
-from experiments.grab_bottole.config import TrainConfig as GrabBottoleAgilexTrainConfig
+#from experiments.grab_bottole.config import TrainConfig as GrabBottoleAgilexTrainConfig
 #from experiments.grab_bottole_sim.config import TrainConfig as GrabBottoleSimTrainConfig
 from experiments.move_cup_realman.config import TrainConfig as MoveCupRealmanTrainConfig
 from experiments.lift_cup.config import TrainConfig as LiftCupTrainConfig
@@ -26,7 +26,7 @@ CONFIG_MAPPING = {
     # "egg_flip": EggFlipTrainConfig,
     #"object_handover_sim": ObjectHandoverSimTrainConfig,
     # "object_handover_agilex": ObjectHandoverAgilexTrainConfig,
-    "grab_bottole": GrabBottoleAgilexTrainConfig,
+    #"grab_bottole": GrabBottoleAgilexTrainConfig,
     "move_cup": MoveCupRealmanTrainConfig,
     "lift_cup": LiftCupTrainConfig,
     "place_power_bank": PlacePowerBankTrainConfig,

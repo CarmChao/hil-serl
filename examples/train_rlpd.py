@@ -20,12 +20,11 @@ import torch.nn.functional as F
 from gymnasium.wrappers.record_episode_statistics import RecordEpisodeStatistics
 from natsort import natsorted
 
-from serl_launcher.agents.continuous.sac_hybrid_single import SACAgentHybridSingleArm
+from serl_launcher.agents.continuous.sac_hybrid_single_torch import SACAgentHybridSingleArm
 from serl_launcher.utils.timer_utils import Timer
 from serl_launcher.utils.train_utils import concat_batches
 
-from
-agentlace.trainer import TrainerServer, TrainerClient
+from agentlace.trainer import TrainerServer, TrainerClient
 from agentlace.data.data_store import QueuedDataStore
 
 from serl_launcher.utils.launcher import (
@@ -326,6 +325,79 @@ def learner(agent, replay_buffer, demo_buffer, wandb_logger=None):
             }
             torch.save(checkpoint, os.path.join(FLAGS.checkpoint_path, f"checkpoint_{step}.pt"))
 
+##############################################################################
+
+import posix_ipc
+import mmap
+import ctypes
+
+# 定义共享内存和信号量名称（需唯一）
+SHM_NAME = "/shared_state"
+SEM_NAME = "/pause_state"
+
+def init_shared_state():
+    """初始化共享内存和信号量"""
+    # 创建共享内存（存储一个布尔值）
+    shm = posix_ipc.SharedMemory(SHM_NAME, flags=posix_ipc.O_CREAT, size=ctypes.sizeof(ctypes.c_bool))
+    # 映射共享内存
+    shared_data = mmap.mmap(shm.fd, shm.size)
+    os.close(shm.fd)  # 关闭文件描述符，mmap仍有效
+
+    # 初始化信号量（初始值为1，表示未锁定）
+    sem = posix_ipc.Semaphore(SEM_NAME, flags=posix_ipc.O_CREAT, initial_value=1)
+    return shared_data, sem
+
+def cleanup_shared_state(shared_data, sem):
+    """清理资源"""
+    try:
+        # 尝试关闭资源
+        shared_data.close()
+        sem.close()
+    finally:
+        try:
+            posix_ipc.unlink_shared_memory(SHM_NAME)
+            posix_ipc.unlink_semaphore(SEM_NAME)
+        except posix_ipc.ExistentialError:
+            pass  # 忽略已释放的错误
+
+gl_stop_state = None
+gl_sem = None
+gl_stop_learner = True
+gl_listener_thread = None
+def start_key_listen_thread():
+    global gl_stop_state, gl_sem, gl_listener_thread
+    def on_press(key):
+        global gl_stop_state, gl_sem
+        try:
+            if key == keyboard.Key.space:
+                gl_sem.acquire()
+                if gl_stop_state.value:
+                    print(Fore.GREEN + "Resume training" + Style.RESET_ALL)
+                    gl_stop_state.value = False
+                else:
+                    print(Fore.RED + "Stop training" + Style.RESET_ALL)
+                    gl_stop_state.value = True
+                gl_sem.release()
+        except AttributeError:
+            pass
+
+    def start_keyboard_listener():
+        with keyboard.Listener(on_press=on_press) as listener:
+            listener.join()
+
+    gl_listener_thread = threading.Thread(
+        target=start_keyboard_listener, daemon=True
+    )
+    gl_listener_thread.start()
+
+
+def handler(sig, frame):
+    global gl_stop_state, gl_sem, shared_data
+    gl_stop_state = False
+    cleanup_shared_state(shared_data, gl_sem)
+    sys.exit(0)
+
+
 def main(_):
     signal.signal(signal.SIGINT, handler)
     global gl_stop_state, gl_sem, shared_data
@@ -345,9 +417,6 @@ def main(_):
         classifier=False,
     )
     env = RecordEpisodeStatistics(env)
-
-    state_dim = env.observation_space.shape[0]
-    action_dim = env.action_space.shape[0]
 
     if config.setup_mode == "single-arm-learned-gripper":
         agent: SACAgentHybridSingleArm = make_sac_pixel_agent_hybrid_single_arm(
@@ -439,7 +508,7 @@ def main(_):
 
         print_green("starting actor loop")
         start_key_listen_thread()
-        actor(agent, data_store, intvn_data_store, env, None)
+        actor(agent, data_store, intvn_data_store, env)
 
     else:
         raise NotImplementedError("Must be either a learner or an actor")

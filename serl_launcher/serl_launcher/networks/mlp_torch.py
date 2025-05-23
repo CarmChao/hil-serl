@@ -27,8 +27,9 @@ class MLP(nn.Module):
         # Create layers
         self.layers = nn.ModuleList()
         for i in range(len(hidden_dims)):
+            print(f"get_hidden_dim: {hidden_dims}")
             self.layers.append(nn.Linear(
-                hidden_dims[i-1] if i > 0 else None,  # Input dim will be set in forward
+                hidden_dims[i-1] if i > 0 else 320,  # Input dim will be set in forward
                 hidden_dims[i]
             ))
 
