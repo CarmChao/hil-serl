@@ -52,6 +52,16 @@ flags.DEFINE_boolean("debug", False, "Debug mode.")
 
 device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
+def to_device(data, device):
+    if isinstance(data, dict):
+        return {k: to_device(v, device) for k, v in data.items()}
+    elif isinstance(data, (list, tuple)):
+        return [to_device(i, device) for i in data]
+    elif torch.is_tensor(data):
+        return data.to(device)
+    else:
+        return data
+
 def print_green(x):
     return print("\033[92m {}\033[00m".format(x))
 
@@ -85,8 +95,8 @@ def actor(agent, data_store, intvn_data_store, env):
             done = False
             start_time = time.time()
             while not done:
-                actions = agent.sample_actions(obs.to_device(), argmax=False)
-                actions = np.asarray(actions)
+                actions = agent.sample_actions(to_device(obs, device), argmax=False)
+                actions = np.asarray(actions.cpu())
                 next_obs, reward, done, truncated, info = env.step(actions)
                 obs = next_obs
 
@@ -162,7 +172,8 @@ def actor(agent, data_store, intvn_data_store, env):
             if step < config.random_steps:
                 actions = env.action_space.sample()
             else:
-                actions = agent.sample_actions(observations=obs.to_device(), argmax=False)
+                actions = agent.sample_actions(observations=to_device(obs, device), argmax=False)
+                actions = np.asarray(actions.cpu())
 
         with timer.context("step_env"):
             next_obs, reward, done, truncated, info = env.step(actions)
@@ -300,9 +311,9 @@ def learner(agent, replay_buffer, demo_buffer, wandb_logger=None):
         merged_batch = {}
         for key in batch:
             if isinstance(batch[key], np.ndarray):
-                merged_batch[key] = torch.FloatTensor(np.concatenate([batch[key], demo_batch[key]], axis=0)).to(device)
+                merged_batch[key] = to_device(torch.FloatTensor(np.concatenate([batch[key], demo_batch[key]], axis=0)), device)
             else:
-                merged_batch[key] = torch.cat([batch[key], demo_batch[key]], dim=0).to(device)
+                merged_batch[key] = to_device(torch.cat([batch[key], demo_batch[key]], dim=0), device)
 
         # 更新网络
         update_info = agent.update(merged_batch)
@@ -370,14 +381,15 @@ def start_key_listen_thread():
         global gl_stop_state, gl_sem
         try:
             if key == keyboard.Key.space:
-                gl_sem.acquire()
-                if gl_stop_state.value:
-                    print(Fore.GREEN + "Resume training" + Style.RESET_ALL)
-                    gl_stop_state.value = False
-                else:
-                    print(Fore.RED + "Stop training" + Style.RESET_ALL)
-                    gl_stop_state.value = True
-                gl_sem.release()
+                pass
+                #gl_sem.acquire()
+                #if gl_stop_state.value:
+                #    print(Fore.GREEN + "Resume training" + Style.RESET_ALL)
+                #    gl_stop_state.value = False
+                #else:
+                #    print(Fore.RED + "Stop training" + Style.RESET_ALL)
+                #    gl_stop_state.value = True
+                #gl_sem.release()
         except AttributeError:
             pass
 
@@ -430,6 +442,8 @@ def main(_):
     else:
         raise NotImplementedError(f"Unknown setup mode: {config.setup_mode}")
         return
+
+    print(f"params type: {next(agent.actor.encoder.encoder['side'].parameters()).device}")
 
     if FLAGS.checkpoint_path is not None and has_checkpoint_folder(FLAGS.checkpoint_path):
         input("Checkpoint path already exists. Press Enter to resume training.")

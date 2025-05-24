@@ -29,7 +29,7 @@ class MLP(nn.Module):
         for i in range(len(hidden_dims)):
             print(f"get_hidden_dim: {hidden_dims}")
             self.layers.append(nn.Linear(
-                hidden_dims[i-1] if i > 0 else 320,  # Input dim will be set in forward
+                hidden_dims[i-1] if i > 0 else 576,  # Input dim will be set in forward
                 hidden_dims[i]
             ))
 
@@ -37,6 +37,9 @@ class MLP(nn.Module):
             if i > 0:
                 nn.init.kaiming_normal_(self.layers[-1].weight)
                 nn.init.zeros_(self.layers[-1].bias)
+
+        self.layer_norm = nn.LayerNorm(hidden_dims[-1])
+
 
     def forward(self, x: torch.Tensor, train: bool = False) -> torch.Tensor:
         for i, layer in enumerate(self.layers):
@@ -51,7 +54,7 @@ class MLP(nn.Module):
                 if self.dropout_rate is not None and self.dropout_rate > 0 and train:
                     x = F.dropout(x, p=self.dropout_rate, training=train)
                 if self.use_layer_norm:
-                    x = nn.LayerNorm(x.shape[-1])(x)
+                    x = self.layer_norm(x)
                 x = self.activations(x)
 
         return x

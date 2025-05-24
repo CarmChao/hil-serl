@@ -82,7 +82,7 @@ class SpatialLearnedEmbeddings(nn.Module):
 
         if kernel_init is None:
             self.kernel = nn.Parameter(torch.empty(height, width, channel, num_features, dtype=param_dtype))
-            nn.init.lecun_normal_(self.kernel)
+            nn.init.kaiming_normal_(self.kernel, mode='fan_in', nonlinearity='linear')
         else:
             self.kernel = nn.Parameter(kernel_init(torch.empty(height, width, channel, num_features, dtype=param_dtype)))
 
@@ -166,7 +166,7 @@ class ResNetEncoder(nn.Module):
 
         if bottleneck_dim is not None:
             self.bottleneck = nn.Sequential(
-                nn.Linear(512, bottleneck_dim),
+                nn.Linear(32, bottleneck_dim),
                 nn.LayerNorm(bottleneck_dim),
                 nn.Tanh()
             )
@@ -175,6 +175,9 @@ class ResNetEncoder(nn.Module):
 
     def forward(self, observations, train=True, cond_var=None, stop_gradient=False):
         # Resize if needed
+        observations = observations.permute(2, 0, 1)  # (C, H, W)
+        print(f"observation shape {observations.shape}")
+        print(f"observation {observations}")
         if observations.shape[-2:] != self.image_size:
             observations = F.interpolate(observations, size=self.image_size, mode='bilinear', align_corners=False)
 
@@ -186,6 +189,7 @@ class ResNetEncoder(nn.Module):
         if self.add_spatial_coordinates:
             x = self.add_coords(x)
 
+        print(f"data device: {x.device}, model device {next(self.resnet.parameters()).device}")
         x = self.resnet.conv1(x)
         x = self.resnet.bn1(x)
         x = self.resnet.relu(x)
@@ -262,7 +266,7 @@ class PreTrainedResNetEncoder(nn.Module):
 
         if bottleneck_dim is not None:
             self.bottleneck = nn.Sequential(
-                nn.Linear(512, bottleneck_dim),
+                nn.Linear(32, bottleneck_dim),
                 nn.LayerNorm(bottleneck_dim),
                 nn.Tanh()
             )

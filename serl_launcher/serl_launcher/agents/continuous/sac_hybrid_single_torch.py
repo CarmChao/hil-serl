@@ -117,6 +117,7 @@ class SACAgentHybridSingleArm:
     ) -> torch.distributions.Distribution:
         """Forward pass for policy network"""
         self.actor.train(train)
+        print(f"forward policy")
         return self.actor(observations)
 
     def forward_temperature(self) -> torch.Tensor:
@@ -405,7 +406,7 @@ class SACAgentHybridSingleArm:
             pre_pooling=True,
         )
 
-        encoders = {
+        encoders = nn.ModuleDict({
             image_key: PreTrainedResNetEncoder(
                 pooling_method="spatial_learned_embeddings",
                 num_spatial_blocks=8,
@@ -413,7 +414,7 @@ class SACAgentHybridSingleArm:
                 pretrained_encoder=pretrained_encoder,
             )
             for image_key in image_keys
-        }
+        })
 
         encoder_def = EncodingWrapper(
             encoder=encoders,

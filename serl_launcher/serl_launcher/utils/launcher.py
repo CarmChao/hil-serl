@@ -89,7 +89,7 @@ def make_batch_augmentation_func(image_keys) -> callable:
 
     return augment_batch
 
-def make_trainer_config(port_number: int = 5588, broadcast_port: int = 5589):
+def make_trainer_config(port_number: int = 6588, broadcast_port: int = 6589):
     return TrainerConfig(
         port_number=port_number,
         broadcast_port=broadcast_port,
