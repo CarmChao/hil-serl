@@ -85,7 +85,11 @@ def actor(agent, data_store, intvn_data_store, env):
 
         #TODO: fix param load.
         checkpoint = torch.load(os.path.join(FLAGS.checkpoint_path, f"checkpoint_{FLAGS.eval_checkpoint_step}.pt"))
-        agent.load_state_dict(checkpoint['agent_state_dict'])
+        agent.load_state_dict(checkpoint['agent_state_dict'], checkpoint['optimizer_state_dict'])
+        torch.set_rng_state(checkpoint['torch_rng_state'])
+        torch.cuda.set_rng_state(checkpoint['cuda_rng_state'])
+        np.random.set_state(checkpoint['numpy_rng_state'])
+        random.setstate(checkpoint['python_rng_state'])
         print_green(f"Eval ckpt {FLAGS.eval_checkpoint_step}")
 
         for episode in range(FLAGS.eval_n_trajs):
@@ -261,7 +265,11 @@ def learner(agent, replay_buffer, demo_buffer, wandb_logger=None):
             latest_checkpoint = natsorted(checkpoint_files)[-1]
             checkpoint = torch.load(latest_checkpoint)
             start_step = checkpoint['step'] + 1
-            agent.load_state_dict(checkpoint['agent_state_dict'])
+            agent.load_state_dict(checkpoint['agent_state_dict'], checkpoint['optimizer_state_dict'])
+            torch.set_rng_state(checkpoint['torch_rng_state'])
+            torch.cuda.set_rng_state(checkpoint['cuda_rng_state'])
+            np.random.set_state(checkpoint['numpy_rng_state'])
+            random.setstate(checkpoint['python_rng_state'])
 
     print("run before callback")
 
@@ -333,6 +341,10 @@ def learner(agent, replay_buffer, demo_buffer, wandb_logger=None):
                 'step': step,
                 'agent_state_dict': agent.state_dict(),
                 'optimizer_state_dict': agent.actor_optimizer.state_dict(),
+                'torch_rng_state': torch.get_rng_state(),
+                'cuda_rng_state': torch.cuda.get_rng_state(),
+                'numpy_rng_state': np.random.get_state(),
+                'python_rng_state': random.getstate()
             }
             torch.save(checkpoint, os.path.join(FLAGS.checkpoint_path, f"checkpoint_{step}.pt"))
 
@@ -442,8 +454,6 @@ def main(_):
     else:
         raise NotImplementedError(f"Unknown setup mode: {config.setup_mode}")
         return
-
-    print(f"params type: {next(agent.actor.encoder.encoder['side'].parameters()).device}")
 
     if FLAGS.checkpoint_path is not None and has_checkpoint_folder(FLAGS.checkpoint_path):
         input("Checkpoint path already exists. Press Enter to resume training.")

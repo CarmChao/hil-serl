@@ -84,6 +84,20 @@ class SACAgentHybridSingleArm:
             **kwargs
         }
 
+    def state_dict(self):
+        return {
+            "actor": self.actor.state_dict(),
+            "critic": self.critic.state_dict(),
+            "grasp_critic": self.grasp_critic.state_dict(),
+            "temperature": self.temperature.state_dict()
+        }
+
+    def load_state_dict(self, params):
+        self.actor.load_state_dict(params["actor"])
+        self.critic.load_state_dict(params["critic"])
+        self.grasp_critic.load_state_dict(params["grasp_critic"])
+        self.temperature.load_state_dict(params["temperature"])
+
     def forward_critic(
         self,
         observations: Data,

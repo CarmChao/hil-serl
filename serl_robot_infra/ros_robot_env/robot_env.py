@@ -43,7 +43,7 @@ class ImageDisplayer(threading.Thread):
 
             frame = np.concatenate(
                 [
-                    cv2.resize(v, (128, 128))
+                    cv2.resize(v, (224, 224))
                     for k, v in img_array.items()
                     if "full" not in k
                 ],
@@ -170,7 +170,7 @@ class RobotRosEnv(gym.Env):
                 ),
                 "images": gym.spaces.Dict(
                     {
-                        key: gym.spaces.Box(0, 255, shape=(128, 128, 3), dtype=np.uint8)
+                        key: gym.spaces.Box(0, 255, shape=(224, 224, 3), dtype=np.uint8)
                         for key in config.CAMERAS
                     }
                 ),
@@ -263,12 +263,7 @@ class RobotRosEnv(gym.Env):
         self.grip_status = status.data
 
     def img_callback(self, image, key):
-        #ros_time = rospy.Time.now()
-        #ros_time_str = f"sec:{ros_time.secs} nsec: {ros_time.nsecs }"  # 秒.毫秒
-        #
-        #rospy.loginfo(f"ROS Time: {ros_time_str}")
-        #stamp = image.header.stamp
-        #rospy.loginfo(f"Image {key} Timestamp: {stamp.secs} nsec: {stamp.nsecs}")
+        #TODO: encode to rgb
         cv_image = self.cv_bridge.imgmsg_to_cv2(image, desired_encoding="bgr8")
         # print(f"image shape {key} {cv_image.shape}")
         cropped_rgb = self.config.IMAGE_CROP[key](cv_image) if key in self.config.IMAGE_CROP else  cv_image

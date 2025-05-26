@@ -127,7 +127,7 @@ class ResNetEncoder(nn.Module):
                  use_film=False,
                  bottleneck_dim=None,
                  pre_pooling=True,
-                 image_size=(128, 128)):
+                 image_size=(224, 224)):
         super().__init__()
 
         # Use PyTorch's built-in ResNet
