@@ -54,7 +54,6 @@ class EncodingWrapper(nn.Module):
                         image = rearrange(image, "t h w c -> h w (t c)")
                     if len(image.shape) == 5:  # B T H W C -> B H W (T C)
                         image = rearrange(image, "b t h w c -> b h w (t c)")
-            print(f"forward img: {image.device}, encoder net: {next(self.encoder[image_key].parameters()).device}")
             image = self.encoder[image_key](image)
 
             if stop_gradient:
@@ -74,9 +73,7 @@ class EncodingWrapper(nn.Module):
                     encoded = encoded.reshape(-1)
                 if len(state.shape) == 3:  # B T C -> B (T C)
                     state = rearrange(state, "b t c -> b (t c)")
-            print(f"state original: {state.shape}")
             state = self.proj(state)
-            print(f"encoded shape {encoded.shape}, state: {state.shape}")
             encoded = torch.cat([encoded, state], dim=-1)
 
         return encoded

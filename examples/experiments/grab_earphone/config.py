@@ -43,7 +43,7 @@ class RightEnvConfig(DefaultEnvConfig):
     RANDOM_RESET = False
     ACTION_SCALE = (0.01, 0.10, 1)
     DISPLAY_IMAGE = True
-    MAX_EPISODE_LENGTH = 150
+    MAX_EPISODE_LENGTH = 20
 
     GRIPPER_SLEEP = 1.0
     COMPLIANCE_PARAM = {

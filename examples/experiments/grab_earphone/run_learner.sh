@@ -6,7 +6,7 @@ python ../../train_rlpd.py "$@" \
     --exp_name=grab_earphone \
     --checkpoint_path=first_run \
     --learner \
-    --demo_path="demo_data/grab_earphone_20_demos_2025-05-16_15-10-39.pkl" \
+    #--demo_path="demo_data/grab_earphone_20_demos_2025-05-16_15-10-39.pkl" \
 
 
 

@@ -523,7 +523,7 @@ class RobotRosEnv(gym.Env):
             pose.orientation.z,
             pose.orientation.w,
         ) = pos[3:]
-        self.end_pose_pub.publish(pose)
+        #self.end_pose_pub.publish(pose)
 
     def send_joint_command(self, joint: np.ndarray):
         joint_state_msg = JointState()
@@ -549,13 +549,13 @@ class RobotRosEnv(gym.Env):
                 and (time.time() - self.last_gripper_act > self.gripper_sleep)
             ):  # close gripper
                 # specified for nong fu shan quan bottole
-                self.gripper_pub.publish(self.gripper_close)
+                #self.gripper_pub.publish(self.gripper_close)
                 self.last_gripper_act = time.time()
             elif (
                 (pos >= 0.5)
                 #and (self.curr_gripper_pos[0] < 0.85)
             ):  # open gripper
-                self.gripper_pub.publish(self.gripper_open)
+                #self.gripper_pub.publish(self.gripper_open)
                 self.last_gripper_act = time.time()
             else:
                 return

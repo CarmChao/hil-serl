@@ -131,7 +131,6 @@ class SACAgentHybridSingleArm:
     ) -> torch.distributions.Distribution:
         """Forward pass for policy network"""
         self.actor.train(train)
-        print(f"forward policy")
         return self.actor(observations)
 
     def forward_temperature(self) -> torch.Tensor:
@@ -291,7 +290,8 @@ class SACAgentHybridSingleArm:
 
         # Apply augmentation if specified
         if self.config["augmentation_function"] is not None:
-            batch = self.config["augmentation_function"](batch)
+            #TODO: use true random number
+            batch = self.config["augmentation_function"](batch, 1)
 
         # Adjust rewards
         batch["rewards"] = batch["rewards"] + self.config["reward_bias"]

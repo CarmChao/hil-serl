@@ -2,7 +2,7 @@ import collections
 from typing import Any, Iterator, Optional, Sequence, Tuple, Union
 
 import gymnasium as gym
-import jax
+import torch
 import numpy as np
 from serl_launcher.data.dataset import Dataset, DatasetDict
 
@@ -91,7 +91,7 @@ class ReplayBuffer(Dataset):
         def enqueue(n):
             for _ in range(n):
                 data = self.sample(**sample_args)
-                queue.append(jax.device_put(data, device=device))
+                queue.append(data)
 
         enqueue(queue_size)
         while queue:

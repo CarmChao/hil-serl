@@ -75,7 +75,7 @@ def make_batch_augmentation_func(image_keys) -> callable:
     def data_augmentation_fn(rng, observations):
         for pixel_key in image_keys:
             observations[pixel_key] = batched_random_crop(
-                observations[pixel_key], rng, padding=4, num_batch_dims=2
+                observations[pixel_key], padding=4, num_batch_dims=2
             )
         return observations
 

@@ -60,7 +60,7 @@ def to_device(data, device):
     elif torch.is_tensor(data):
         return data.to(device)
     else:
-        return data
+        return torch.from_numpy(data).to(device)
 
 def print_green(x):
     return print("\033[92m {}\033[00m".format(x))
@@ -303,6 +303,22 @@ def learner(agent, replay_buffer, demo_buffer, wandb_logger=None):
     server.publish_network(agent.state_dict())
     print_green("sent initial network to actor")
 
+    # 50/50 sampling from RLPD, half from demo and half from online experience
+    replay_iterator = replay_buffer.get_iterator(
+        sample_args={
+            "batch_size": config.batch_size // 2,
+            "pack_obs_and_next_obs": True,
+        },
+        device=device,
+    )
+    demo_iterator = demo_buffer.get_iterator(
+        sample_args={
+            "batch_size": config.batch_size // 2,
+            "pack_obs_and_next_obs": True,
+        },
+        device=device,
+    )
+
     timer = Timer()
 
     for step in tqdm.tqdm(
@@ -312,18 +328,29 @@ def learner(agent, replay_buffer, demo_buffer, wandb_logger=None):
             time.sleep(0.5)
 
         # 从经验回放中采样
-        batch = replay_buffer.sample(config.batch_size // 2)
-        demo_batch = demo_buffer.sample(config.batch_size // 2)
+        batch = next(replay_iterator)
+        #demo_batch = next(demo_iterator)
+        def print_nested_keys(d, prefix=''):
+            if isinstance(d, dict):
+                for k, v in d.items():
+                    full_key = f"{prefix}.{k}" if prefix else k
+                    print_nested_keys(v, full_key)
+            else:
+                print(prefix)
+        print("before merge batch")
+        print_nested_keys(batch)
 
         # 合并批次
         merged_batch = {}
-        for key in batch:
-            if isinstance(batch[key], np.ndarray):
-                merged_batch[key] = to_device(torch.FloatTensor(np.concatenate([batch[key], demo_batch[key]], axis=0)), device)
-            else:
-                merged_batch[key] = to_device(torch.cat([batch[key], demo_batch[key]], dim=0), device)
+        merged_batch = to_device(batch, device)
+            #if isinstance(batch[key], np.ndarray):
+            #    merged_batch[key] = to_device(torch.FloatTensor(np.concatenate([batch[key], demo_batch[key]], axis=0)), device)
+            #else:
+            #    merged_batch[key] = to_device(torch.cat([batch[key], demo_batch[key]], dim=0), device)
 
         # 更新网络
+        print("rlpd batch key")
+        print_nested_keys(merged_batch)
         update_info = agent.update(merged_batch)
 
         # 定期发布更新后的网络参数
