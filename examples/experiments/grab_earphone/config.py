@@ -24,7 +24,7 @@ from franka_env.envs.wrappers import Quat2EulerWrapper
 class RightEnvConfig(DefaultEnvConfig):
     ARM = "dobot"
     CAMERAS = {
-        "wrist": "/camera_r/color/image_raw",
+        "wrist": "/camera_l/color/image_raw",
         #"front": "/camera_f/color/image_raw",
         "side": "/camera_s/color/image_raw",
     }

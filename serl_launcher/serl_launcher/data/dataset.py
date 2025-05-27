@@ -82,16 +82,6 @@ class Dataset(object):
             ).numpy()
 
         batch = dict()
-        def print_nested_keys(d, prefix=''):
-            if isinstance(d, dict):
-                for k, v in d.items():
-                    full_key = f"{prefix}.{k}" if prefix else k
-                    print_nested_keys(v, full_key)
-            else:
-                print(prefix)
-        print("dataset dict")
-        print_nested_keys(self.dataset_dict)
-        print(f"daset keys: {keys}")
         if keys is None:
             keys = self.dataset_dict.keys()
 
@@ -100,8 +90,6 @@ class Dataset(object):
                 batch[k] = _sample(self.dataset_dict[k], indx)
             else:
                 batch[k] = self.dataset_dict[k][indx]
-        print("dataset batch")
-        print_nested_keys(batch)
         return batch
 
     def split(self, ratio: float) -> Tuple["Dataset", "Dataset"]:

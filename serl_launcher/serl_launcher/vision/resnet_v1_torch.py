@@ -175,7 +175,10 @@ class ResNetEncoder(nn.Module):
 
     def forward(self, observations, train=True, cond_var=None, stop_gradient=False):
         # Resize if needed
-        observations = observations.permute(2, 0, 1)  # (C, H, W)
+        if observations.dim() == 3:
+                observations = observations.unsqueeze(0)
+        # original (B, H, W, C)
+        observations = observations.permute(0, 3, 1, 2)  # (C, H, W)
         if observations.shape[-2:] != self.image_size:
             observations = F.interpolate(observations, size=self.image_size, mode='bilinear', align_corners=False)
 
@@ -255,9 +258,15 @@ class PreTrainedResNetEncoder(nn.Module):
         self.softmax_temperature = softmax_temperature
         self.num_spatial_blocks = num_spatial_blocks
         self.bottleneck_dim = bottleneck_dim
-
+        self.spatial_embeddings = None
         if pooling_method == "spatial_learned_embeddings":
-            self.spatial_embeddings = None
+            height, width, channel = (512, 7, 7)
+            self.spatial_embeddings = SpatialLearnedEmbeddings(
+                height=height,
+                width=width,
+                channel=channel,
+                num_features=self.num_spatial_blocks
+            )
         elif pooling_method == "spatial_softmax":
             self.spatial_softmax = None
 
@@ -275,15 +284,19 @@ class PreTrainedResNetEncoder(nn.Module):
         if encode:
             x = self.pretrained_encoder(x, train=train)
 
-        if self.pooling_method == "spatial_learned_embeddings":
-            height, width, channel = x.shape[-3:]
-            if self.spatial_embeddings is None:
-                self.spatial_embeddings = SpatialLearnedEmbeddings(
-                    height=height,
-                    width=width,
-                    channel=channel,
-                    num_features=self.num_spatial_blocks
-                ).to(x.device)
+        #if self.pooling_method == "spatial_learned_embeddings":
+        #    height, width, channel = x.shape[-3:]
+        #    print(f"shape spatial: {x.shape[-3:]}")
+        #    if self.spatial_embeddings is None:
+        #        self.spatial_embeddings = SpatialLearnedEmbeddings(
+        #            height=height,
+        #            width=width,
+        #            channel=channel,
+        #            num_features=self.num_spatial_blocks
+        #        ).to(x.device)
+        #    x = self.spatial_embeddings(x)
+        #    x = F.dropout(x, 0.1, training=train)
+        if self.spatial_embeddings is not None:
             x = self.spatial_embeddings(x)
             x = F.dropout(x, 0.1, training=train)
         elif self.pooling_method == "spatial_softmax":

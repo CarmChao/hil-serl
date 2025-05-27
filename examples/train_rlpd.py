@@ -300,7 +300,8 @@ def learner(agent, replay_buffer, demo_buffer, wandb_logger=None):
     pbar.update(len(replay_buffer) - pbar.n)
     pbar.close()
 
-    server.publish_network(agent.state_dict())
+    agent_net = agent.state_dict()
+    server.publish_network(agent_net)
     print_green("sent initial network to actor")
 
     # 50/50 sampling from RLPD, half from demo and half from online experience
@@ -320,38 +321,40 @@ def learner(agent, replay_buffer, demo_buffer, wandb_logger=None):
     )
 
     timer = Timer()
-
+    train_critic_networks_to_update = frozenset({"critic", "grasp_critic"})
+    train_networks_to_update = frozenset(
+        {"critic", "grasp_critic", "actor", "temperature"}
+    )
     for step in tqdm.tqdm(
         range(start_step, config.max_steps), dynamic_ncols=True, desc="learner"
     ):
         while gl_stop_state.value and gl_stop_learner:
             time.sleep(0.5)
 
-        # 从经验回放中采样
-        batch = next(replay_iterator)
-        #demo_batch = next(demo_iterator)
-        def print_nested_keys(d, prefix=''):
-            if isinstance(d, dict):
-                for k, v in d.items():
-                    full_key = f"{prefix}.{k}" if prefix else k
-                    print_nested_keys(v, full_key)
-            else:
-                print(prefix)
-        print("before merge batch")
-        print_nested_keys(batch)
+        for critic_step in range(config.cta_ratio - 1):
+            with timer.context("sample_replay_buffer"):
+                batch = next(replay_iterator)
+                #demo_batch = next(demo_iterator)
+                #batch = concat_batches(batch, demo_batch, axis=0)
 
-        # 合并批次
-        merged_batch = {}
-        merged_batch = to_device(batch, device)
-            #if isinstance(batch[key], np.ndarray):
-            #    merged_batch[key] = to_device(torch.FloatTensor(np.concatenate([batch[key], demo_batch[key]], axis=0)), device)
-            #else:
-            #    merged_batch[key] = to_device(torch.cat([batch[key], demo_batch[key]], dim=0), device)
+            with timer.context("train_critics"):
+                batch = to_device(batch, device)
+                critics_info = agent.update(
+                    batch,
+                    networks_to_update=train_critic_networks_to_update,
+                )
+                #print("after update critic")
 
-        # 更新网络
-        print("rlpd batch key")
-        print_nested_keys(merged_batch)
-        update_info = agent.update(merged_batch)
+        with timer.context("train"):
+            batch = next(replay_iterator)
+            #demo_batch = next(demo_iterator)
+            #batch = concat_batches(batch, demo_batch, axis=0)
+            print(f"train actor batch, network {train_networks_to_update}")
+            batch = to_device(batch, device)
+            update_info = agent.update(
+                batch=batch,
+                networks_to_update=train_networks_to_update,
+            )
 
         # 定期发布更新后的网络参数
         if step > 0 and step % config.steps_per_update == 0:
@@ -501,14 +504,14 @@ def main(_):
             env.action_space,
             capacity=config.replay_buffer_capacity,
             image_keys=getattr(config, 'image_keys', []),
-            include_grasp_penalty=getattr(config, 'include_grasp_penalty', False),
+            include_grasp_penalty=include_grasp_penalty,
         )
         demo_buffer = MemoryEfficientReplayBufferDataStore(
             env.observation_space,
             env.action_space,
             capacity=config.replay_buffer_capacity,
             image_keys=getattr(config, 'image_keys', []),
-            include_grasp_penalty=getattr(config, 'include_grasp_penalty', False),
+            include_grasp_penalty=include_grasp_penalty,
         )
         wandb_logger = make_wandb_logger(
             project="hil-serl",

@@ -12,10 +12,13 @@ def random_crop(img, padding):
     crop_w = torch.randint(0, 2*padding+1, (1,)).item()
 
     # Pad the image
+    img = img.permute(2, 0, 1).unsqueeze(0)  # 转为 [1, C, H, W]
     padded_img = F.pad(img, (padding, padding, padding, padding), mode='replicate')
+    padded_img = padded_img.squeeze(0).permute(1, 2, 0)  # 转回 [H, W, C]
 
     # Crop the image
-    return padded_img[..., crop_h:crop_h+h, crop_w:crop_w+w, :]
+    final_img = padded_img[..., crop_h:crop_h+h, crop_w:crop_w+w, :]
+    return final_img
 
 def batched_random_crop(img, padding, num_batch_dims=1):
     """PyTorch implementation of batched random crop"""

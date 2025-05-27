@@ -26,11 +26,11 @@ class MLP(nn.Module):
 
         # Create layers
         self.layers = nn.ModuleList()
-        for i in range(len(hidden_dims)):
+        for i in range(len(hidden_dims) - 1):
             print(f"get_hidden_dim: {hidden_dims}")
             self.layers.append(nn.Linear(
-                hidden_dims[i-1] if i > 0 else 576,  # Input dim will be set in forward
-                hidden_dims[i]
+                hidden_dims[i],  # Input dim will be set in forward
+                hidden_dims[i+1]
             ))
 
             # Initialize weights (similar to default_init in Flax)

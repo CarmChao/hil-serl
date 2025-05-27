@@ -74,20 +74,12 @@ def _unpack(batch):
     """
     observations = batch["observations"]
     next_observations = batch["next_observations"]
-
     for pixel_key in observations.keys():
         if pixel_key not in next_observations:
             obs_pixels = observations[pixel_key][:, :-1, ...]
             next_obs_pixels = observations[pixel_key][:, 1:, ...]
 
-            new_obs = observations.copy()
-            new_obs[pixel_key] = obs_pixels
-
-            new_next_obs = next_observations.copy()
-            new_next_obs[pixel_key] = next_obs_pixels
-
-            batch = batch.copy()
-            batch["observations"] = new_obs
-            batch["next_observations"] = new_next_obs
+            observations[pixel_key] = obs_pixels.clone()
+            next_observations[pixel_key] = next_obs_pixels.clone()
 
     return batch

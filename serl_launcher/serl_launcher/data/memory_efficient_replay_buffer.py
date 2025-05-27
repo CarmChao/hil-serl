@@ -130,20 +130,10 @@ class MemoryEfficientReplayBuffer(ReplayBuffer):
         else:
             assert "observations" in keys
         
-        print(f"dataset keys: {keys}")
         keys = list(keys)
         keys.remove("observations")
         batch = super().sample(batch_size, keys, indx)
         batch = dict(batch)  # Convert to regular dict instead of frozen_dict
-        def print_nested_keys(d, prefix=''):
-            if isinstance(d, dict):
-                for k, v in d.items():
-                    full_key = f"{prefix}.{k}" if prefix else k
-                    print_nested_keys(v, full_key)
-            else:
-                print(prefix)
-        print("super batch dict")
-        print_nested_keys(batch)
         obs_keys = self.dataset_dict["observations"].keys()
         obs_keys = list(obs_keys)
         for pixel_key in self.pixel_keys:
@@ -154,8 +144,6 @@ class MemoryEfficientReplayBuffer(ReplayBuffer):
             batch["observations"][k] = _sample(
                 self.dataset_dict["observations"][k], indx
             )
-        print("batch observa dict")
-        print_nested_keys(batch)
         for pixel_key in self.pixel_keys:
             obs_pixels = self.dataset_dict["observations"][pixel_key]
             obs_pixels = np.lib.stride_tricks.sliding_window_view(
@@ -171,6 +159,4 @@ class MemoryEfficientReplayBuffer(ReplayBuffer):
                 batch["observations"][pixel_key] = obs_pixels[:, :-1, ...]
                 if "next_observations" in keys:
                     batch["next_observations"][pixel_key] = obs_pixels[:, 1:, ...]
-        print("final batch dict")
-        print_nested_keys(batch)
         return batch

@@ -39,17 +39,17 @@ def make_sac_pixel_agent_hybrid_single_arm(
         critic_network_kwargs={
             "activations": nn.Tanh(),
             "use_layer_norm": True,
-            "hidden_dims": [256, 256],
+            "hidden_dims": [582, 256, 256],
         },
         grasp_critic_network_kwargs={
             "activations": nn.Tanh(),
             "use_layer_norm": True,
-            "hidden_dims": [256, 256],
+            "hidden_dims": [576, 256, 256],
         },
         policy_network_kwargs={
             "activations": nn.Tanh(),
             "use_layer_norm": True,
-            "hidden_dims": [256, 256],
+            "hidden_dims": [576, 256, 256],
         },
         temperature_init=1e-2,
         discount=discount,

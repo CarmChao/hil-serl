@@ -85,6 +85,8 @@ class SACAgentHybridSingleArm:
         }
 
     def state_dict(self):
+        for name, _ in self.actor.named_parameters():  # 忽略第二个返回值（参数张量）
+            print(name)  # 输出示例：'features.0.weight', 'classifier.1.bias'
         return {
             "actor": self.actor.state_dict(),
             "critic": self.critic.state_dict(),
@@ -286,8 +288,12 @@ class SACAgentHybridSingleArm:
         Returns:
             Tuple of (losses, info dict)
         """
-        batch = {k: v.to(self.device) if isinstance(v, torch.Tensor) else v for k, v in batch.items()}
+        losses = {}
+        info = {}
 
+       #batch = {k: v.to(self.device) if isinstance(v, torch.Tensor) else v for k, v in batch.items()}
+        if self.config["image_keys"][0] not in batch["next_observations"]:
+            batch = _unpack(batch)
         # Apply augmentation if specified
         if self.config["augmentation_function"] is not None:
             #TODO: use true random number
@@ -297,9 +303,6 @@ class SACAgentHybridSingleArm:
         batch["rewards"] = batch["rewards"] + self.config["reward_bias"]
 
         # Compute losses
-        losses = {}
-        info = {}
-
         # Critic update
         if "critic" in networks_to_update:
             self.critic_optimizer.zero_grad()
@@ -341,8 +344,7 @@ class SACAgentHybridSingleArm:
             self.temperature_optimizer.step()
             losses["temperature"] = temperature_loss
             info.update(temperature_info)
-
-        return losses, info
+        return info
 
     def sample_actions(
         self,
@@ -386,13 +388,13 @@ class SACAgentHybridSingleArm:
         encoder_type: str = "resnet-pretrained",
         use_proprio: bool = False,
         critic_network_kwargs: dict = {
-            "hidden_dims": [256, 256],
+            "hidden_dims": [582, 256, 256],
         },
         grasp_critic_network_kwargs: dict = {
-            "hidden_dims": [128, 128],
+            "hidden_dims": [576, 128, 128],
         },
         policy_network_kwargs: dict = {
-            "hidden_dims": [256, 256],
+            "hidden_dims": [576, 256, 256],
         },
         policy_kwargs: dict = {
             "tanh_squash_distribution": True,
