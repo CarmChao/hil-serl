@@ -178,7 +178,7 @@ class ResNetEncoder(nn.Module):
         if observations.dim() == 3:
                 observations = observations.unsqueeze(0)
         # original (B, H, W, C)
-        observations = observations.permute(0, 3, 1, 2)  # (C, H, W)
+        observations = observations.permute(0, 3, 1, 2)  # (B, C, H, W)
         if observations.shape[-2:] != self.image_size:
             observations = F.interpolate(observations, size=self.image_size, mode='bilinear', align_corners=False)
 

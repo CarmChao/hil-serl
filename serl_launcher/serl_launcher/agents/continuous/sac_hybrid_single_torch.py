@@ -440,9 +440,9 @@ class SACAgentHybridSingleArm:
         )
 
         # Create networks
-        critic_backbone = MLP(**critic_network_kwargs)
+        #critic_backbone = MLP(**critic_network_kwargs)
         #TODO: ensemblize 2
-        #critic_backbone = ensemblize(critic_backbone, critic_ensemble_size)()
+        critic_backbone = ensemblize(MLP, critic_ensemble_size)(**critic_network_kwargs)
         critic = Critic(
             encoder=encoder_def,
             network=critic_backbone,
