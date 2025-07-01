@@ -432,7 +432,6 @@ class SACAgentHybridSingleArm(flax.struct.PyTreeNode):
         Sample actions from the policy network, **using an external RNG** (or approximating the argmax by the mode).
         The internal RNG will not be updated.
         """
-
         dist = self.forward_policy(observations, rng=seed, train=False)
         if argmax:
             ee_actions = dist.mode()
@@ -447,7 +446,6 @@ class SACAgentHybridSingleArm(flax.struct.PyTreeNode):
         # Select grasp actions based on the grasp Q-values
         grasp_action = grasp_q_values.argmax(axis=-1)
         grasp_action = grasp_action - 1  # Mapping back to {-1, 0, 1}
-
         return jnp.concatenate([ee_actions, grasp_action[..., None]], axis=-1)
 
     @classmethod
@@ -635,6 +633,20 @@ class SACAgentHybridSingleArm(flax.struct.PyTreeNode):
                 )
                 for image_key in image_keys
             }
+        elif encoder_type == "dinov2":
+            from serl_launcher.vision.dinov2 import PretrainedDinoWrapper
+            from serl_launcher.vision.resnet_v1 import (
+                PreTrainedResNetEncoder,
+            )
+            dino_v2_encoder = PretrainedDinoWrapper()
+            encoders = {image_key: PreTrainedResNetEncoder(
+                    pooling_method="spatial_learned_embeddings",
+                    num_spatial_blocks=8,
+                    bottleneck_dim=256,
+                    pretrained_encoder=dino_v2_encoder,
+                    name=f"encoder_{image_key}",
+                ) for image_key in image_keys}
+
         else:
             raise NotImplementedError(f"Unknown encoder type: {encoder_type}")
 
@@ -695,12 +707,12 @@ class SACAgentHybridSingleArm(flax.struct.PyTreeNode):
             **kwargs,
         )
 
-        if "pretrained" in encoder_type:  # load pretrained weights for ResNet-10
-            if use_deeper_net:
-                from serl_launcher.utils.train_utils import load_resnet_torch_params
-                agent = load_resnet_torch_params(agent, image_keys)
-            else:
-                from serl_launcher.utils.train_utils import load_resnet10_params
-                agent = load_resnet10_params(agent, image_keys)
+        #if "pretrained" in encoder_type:  # load pretrained weights for ResNet-10
+        #    if use_deeper_net:
+        #        from serl_launcher.utils.train_utils import load_resnet_torch_params
+        #        agent = load_resnet_torch_params(agent, image_keys)
+        #    else:
+        #        from serl_launcher.utils.train_utils import load_resnet10_params
+        #        agent = load_resnet10_params(agent, image_keys)
 
         return agent

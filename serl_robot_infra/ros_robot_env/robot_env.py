@@ -26,6 +26,8 @@ from std_msgs.msg import Header
 from colorama import Fore, Style
 from franka_env.utils.rotations import euler_2_quat, quat_2_euler
 
+from transformers import AutoImageProcessor
+
 
 class ImageDisplayer(threading.Thread):
     def __init__(self, queue, name):
@@ -171,12 +173,13 @@ class RobotRosEnv(gym.Env):
                 ),
                 "images": gym.spaces.Dict(
                     {
-                        key: gym.spaces.Box(0, 255, shape=(128, 128, 3), dtype=np.uint8)
+                        key: gym.spaces.Box(0, 255, shape=(3, 224, 224), dtype=np.uint8)
                         for key in {**config.CAMERAS, **config.DEPTH_CAMERAS}
                     }
                 ),
             }
         )
+        self.image_processor = AutoImageProcessor.from_pretrained("facebook/dinov2-small")
         self.cycle_count = 0
         if not fake_env:
             self.img_queue = queue.Queue(maxsize=1)
@@ -279,9 +282,11 @@ class RobotRosEnv(gym.Env):
         # print(f"image shape {key} {cv_image.shape}")
         cropped_rgb = self.config.IMAGE_CROP[key](cv_image) if key in self.config.IMAGE_CROP else  cv_image
         resized = cv2.resize(
-            cropped_rgb, self.observation_space["images"][key].shape[:2][::-1]
+            cropped_rgb, self.observation_space["images"][key].shape[-2:][::-1]
         )
-        self.wrist_img[key] = resized
+        resized_rgb = cv2.cvtColor(resized, cv2.COLOR_BGR2RGB)
+        model_input = self.image_processor(resized_rgb, return_tensors="jax")["pixel_values"]
+        self.wrist_img[key] = model_input[0]
         if self.display_image and (key == "wrist" or key == "side"):
             self.dis_images[key] =resized #{"img": resized, "id": self.display_img_id}
             if not self.img_queue.empty():
@@ -289,7 +294,7 @@ class RobotRosEnv(gym.Env):
                     self.img_queue.get_nowait()
                 except queue.Empty:
                     pass
-            if (len(self.dis_images) == 2):
+            if (len(self.dis_images) == 1):
                 self.img_queue.put(self.dis_images)
         # if key not in self.wrist_img:
         #    self.wrist_img[key] = [cv_image]
@@ -302,12 +307,15 @@ class RobotRosEnv(gym.Env):
         #print(f"image shape {key} {cv_image.shape}")
         cropped_rgb = self.config.IMAGE_CROP[key](cv_image) if key in self.config.IMAGE_CROP else  cv_image
         resized = cv2.resize(
-            cropped_rgb, self.observation_space["images"][key].shape[:2][::-1]
+            cropped_rgb, self.observation_space["images"][key].shape[-2:][::-1]
         )
         scaled_depth = cv2.convertScaleAbs(resized, alpha=0.03)  # alpha控制对比度
         pseudo_rgb = cv2.applyColorMap(scaled_depth, cv2.COLORMAP_JET)  #
+        #print(f"pseudo shape {pseudo_rgb.shape}")
+        model_input = self.image_processor(pseudo_rgb, return_tensors="jax")["pixel_values"]
+        #print(f"input shape {model_input.shape}")
         #resized = cv2.cvtColor(pseudo_rgb, cv2.COLOR_GRAY2BGR)
-        self.wrist_img[key] = pseudo_rgb
+        self.wrist_img[key] = model_input
 
     def clip_safety_box(self, pose: np.ndarray) -> np.ndarray:
         """Clip the pose to be within the safety box."""

@@ -8,6 +8,7 @@ import numpy as np
 import tqdm
 from absl import app, flags
 from flax.training import checkpoints
+import flax
 import os
 import sys
 import signal
@@ -40,6 +41,11 @@ from serl_launcher.data.data_store import MemoryEfficientReplayBufferDataStore
 
 from experiments.mappings import CONFIG_MAPPING
 
+#import os
+#os.environ["JAX_DEBUG_LOG_MODULES"] = "jax._src.compiler,jax._src.lru_cache"
+#os.environ["JAX_LOGGING_LEVEL"] = "DEBUG"
+
+
 FLAGS = flags.FLAGS
 
 flags.DEFINE_string("exp_name", None, "Name of experiment corresponding to folder.")
@@ -57,6 +63,11 @@ flags.DEFINE_boolean(
     "debug", False, "Debug mode."
 )  # debug mode will disable wandb logging
 
+flax.config.update('flax_use_orbax_checkpointing', False)
+jax.config.update("jax_compilation_cache_dir", "/home/amigos/ChaoW/ws/hil-serl/.jix_cache")
+jax.config.update("jax_persistent_cache_min_entry_size_bytes", -1)
+jax.config.update("jax_persistent_cache_min_compile_time_secs", 0)
+#jax.config.update("jax_persistent_cache_enable_xla_caches", "all")
 
 devices = jax.local_devices()
 num_devices = len(devices)
@@ -358,6 +369,7 @@ def learner(rng, agent, replay_buffer, demo_buffer, wandb_logger=None):
         )
     print_green(f"buffer size before step {len(replay_buffer)}")
     global gl_stop_state
+
     for step in tqdm.tqdm(
         range(start_step, config.max_steps), dynamic_ncols=True, desc="learner"
     ):
@@ -383,12 +395,10 @@ def learner(rng, agent, replay_buffer, demo_buffer, wandb_logger=None):
             batch = next(replay_iterator)
             demo_batch = next(demo_iterator)
             batch = concat_batches(batch, demo_batch, axis=0)
-            #print("before update actor")
             agent, update_info = agent.update(
                 batch,
                 networks_to_update=train_networks_to_update,
             )
-            #print("after update actor")
         # publish the updated network
         if step > 0 and step % (config.steps_per_update) == 0:
             agent = jax.block_until_ready(agent)
@@ -504,7 +514,6 @@ def main(_):
     print(f"env observe space {env.observation_space}")
     print(f"env action space {env.action_space}")
     rng, sampling_rng = jax.random.split(rng)
-    
     if (
         config.setup_mode == "single-arm-fixed-gripper"
         or config.setup_mode == "dual-arm-fixed-gripper"

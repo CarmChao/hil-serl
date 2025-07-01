@@ -5,6 +5,7 @@ import flax.linen as nn
 import jax
 import jax.numpy as jnp
 from einops import rearrange, repeat
+from jax import debug
 
 
 class EncodingWrapper(nn.Module):
@@ -43,12 +44,20 @@ class EncodingWrapper(nn.Module):
                     if len(image.shape) == 5:
                         image = rearrange(image, "B T H W C -> B H W (T C)")
 
-            image = self.encoder[image_key](image, train=train, encode=not is_encoded)
+            latent = self.encoder[image_key](image, train=train, encode=not is_encoded)
+            #cls = latent[:, 0, :]  # [1, 384]
+            #patches = latent[:, 1:, :]  # [1, 256, 384]
 
-            if stop_gradient:
-                image = jax.lax.stop_gradient(image)
+            ## 计算注意力权重 (简化版)
+            #attn_scores = jnp.einsum('bpd,bd->bp', patches, cls)  # [1, 256]
+            #attn_weights = jax.nn.softmax(attn_scores, axis=1)  # [1, 256]
+            #attn_weights = attn_weights[:, :, None]  # 扩展维度 -> [1, 256, 1]
 
-            encoded.append(image)
+            ## 加权聚合图像块特征
+            #image = jnp.sum(patches * attn_weights, axis=1)  # [1, 384]
+            #if stop_gradient:
+            #    image = jax.lax.stop_gradient(image)
+            encoded.append(latent)
 
         encoded = jnp.concatenate(encoded, axis=-1)
 
