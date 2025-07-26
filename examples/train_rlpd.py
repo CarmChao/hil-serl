@@ -180,6 +180,7 @@ def actor(agent, data_store, intvn_data_store, env, sampling_rng):
     demo_transitions = []
 
     obs, _ = env.reset()
+    obs = agent.pre_encode_image(obs)
     done = False
 
     # training loop
@@ -225,7 +226,7 @@ def actor(agent, data_store, intvn_data_store, env, sampling_rng):
                 already_intervened = True
             else:
                 already_intervened = False
-
+            next_obs = agent.pre_encode_image(next_obs)
             running_return += reward
             transition = dict(
                 observations=obs,

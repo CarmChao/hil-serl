@@ -37,6 +37,7 @@ class SACAgentHybridSingleArm(flax.struct.PyTreeNode):
     """
 
     state: JaxRLTrainState
+    img_encoder: nn.Module
     config: dict = nonpytree_field()
 
     def forward_critic(
@@ -347,6 +348,10 @@ class SACAgentHybridSingleArm(flax.struct.PyTreeNode):
             "actor": partial(self.policy_loss_fn, batch),
             "temperature": partial(self.temperature_loss_fn, batch),
         }
+    @jax.jit
+    def pre_encode_image(self, obs):
+        print(f"obs keys {obs.keys()}")
+        return obs
 
     @partial(jax.jit, static_argnames=("pmap_axis", "networks_to_update"))
     def update(
@@ -459,6 +464,7 @@ class SACAgentHybridSingleArm(flax.struct.PyTreeNode):
         critic_def: nn.Module,
         grasp_critic_def: nn.Module,
         temperature_def: nn.Module,
+        img_encoder: nn.Module,
         # Optimizer
         actor_optimizer_kwargs={
             "learning_rate": 3e-4,
@@ -539,6 +545,7 @@ class SACAgentHybridSingleArm(flax.struct.PyTreeNode):
 
         return cls(
             state=state,
+            img_encoder=img_encoder,
             config=dict(
                 critic_ensemble_size=critic_ensemble_size,
                 critic_subsample_size=critic_subsample_size,
@@ -649,9 +656,8 @@ class SACAgentHybridSingleArm(flax.struct.PyTreeNode):
 
         else:
             raise NotImplementedError(f"Unknown encoder type: {encoder_type}")
-
+        img_encoder = encoders
         encoder_def = EncodingWrapper(
-            encoder=encoders,
             use_proprio=use_proprio,
             enable_stacking=True,
             image_keys=image_keys,
@@ -700,6 +706,7 @@ class SACAgentHybridSingleArm(flax.struct.PyTreeNode):
             critic_def=critic_def,
             grasp_critic_def=grasp_critic_def,
             temperature_def=temperature_def,
+            img_encoder=img_encoder,
             critic_ensemble_size=critic_ensemble_size,
             critic_subsample_size=critic_subsample_size,
             image_keys=image_keys,
