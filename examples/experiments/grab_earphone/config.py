@@ -27,13 +27,13 @@ USE_JITTER_PENALTY = False
 class RightEnvConfig(DefaultEnvConfig):
     ARM = "dobot"
     CAMERAS = {
-        "wrist": "/1/camera/color/image_raw", # "/camera_r/color/image_raw",
-        "wrist2": "/2/camera/color/image_raw", # "/camera_l/color/image_raw",
+        "wrist": "/camera/color/image_raw", 
+        #"wrist2": "/2/camera/color/image_raw", 
         # "side": "/camera_s/color/image_raw",
     }
     DEPTH_CAMERAS = {
-        "wrist_depth": "/1/camera/aligned_depth_to_color/image_raw", # "/camera_r/depth/image_rect_raw",
-        "wrist2_depth": "/2/camera/aligned_depth_to_color/image_raw", # "/camera_l/depth/image_rect_raw",
+        #"wrist_depth": "/1/camera/aligned_depth_to_color/image_raw", # "/camera_r/depth/image_rect_raw",
+        #"wrist2_depth": "/2/camera/aligned_depth_to_color/image_raw", # "/camera_l/depth/image_rect_raw",
         # "side_depth": "/camera_s/depth/image_rect_raw",
     }
     IMAGE_CROP = {
@@ -67,7 +67,8 @@ class RightEnvConfig(DefaultEnvConfig):
     }
 
 class TrainConfig(DefaultTrainingConfig):
-    image_keys = ["wrist2","wrist2_depth", "wrist_depth",  "wrist"]
+    #image_keys = ["wrist2","wrist2_depth", "wrist_depth",  "wrist"]
+    image_keys = ["wrist"]
     classifier_keys = None
     proprio_keys = [
         "tcp_pose",

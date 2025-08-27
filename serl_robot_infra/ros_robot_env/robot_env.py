@@ -21,9 +21,39 @@ import rospy
 from sensor_msgs.msg import Image
 from cv_bridge import CvBridge
 
-from ros_robot_env.ros_robot_interface import RobotRosInterface
 from scipy.spatial.transform import Rotation as R
 from scipy.interpolate import interp1d
+from ros_robot_env.ros2_robot_interface import RobotRosInterface
+
+
+class ImageDisplayer(threading.Thread):
+    def __init__(self, queue, name):
+        threading.Thread.__init__(self)
+        self.queue = queue
+        self.daemon = True  # make this a daemon thread
+        self.name = name
+
+    def run(self):
+        while True:
+            img_array = self.queue.get()  # retrieve an image from the queue
+            if img_array is None:  # None is our signal to exit
+                time.sleep(0.01)
+                continue
+
+            frame = np.concatenate(
+                [
+                    cv2.resize(v, (128, 128))
+                    for k, v in img_array.items()
+                    if "full" not in k
+                ],
+                axis=1,
+            )
+            cv2.imshow(self.name, frame)
+            cv2.waitKey(1)
+
+
+##############################################################################
+>>>>>>> 41f4036 (chore: Adapt ros2 env.)
 
 
 class DefaultEnvConfig:

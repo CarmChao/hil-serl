@@ -532,6 +532,10 @@ def handler(sig, frame):
     sys.exit(0)
 
 def main(_):
+    use_ros2 = True
+    if use_ros2:
+        import rclpy
+        rclpy.init()
     signal.signal(signal.SIGINT, handler)
     global gl_stop_state, gl_sem, shared_data
     shared_data, gl_sem = init_shared_state()
