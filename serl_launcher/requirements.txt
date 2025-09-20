@@ -5,11 +5,11 @@ distrax>=0.1.2
 ml_collections >= 0.1.0
 tqdm >= 4.60.0
 chex>=0.1.85
-optax>=0.1.5
+optax==0.2.5
 absl-py >= 0.12.0
 scipy==1.11.4
 wandb >= 0.12.14
-tensorflow>=2.15.0
+tensorflow==2.19.1
 tensorflow_probability>=0.23.0
 einops >= 0.6.1
 imageio >= 2.31.1
@@ -19,5 +19,7 @@ gymnasium==0.29.1
 tf-keras
 pynput
 natsort
-matplotlib
+matplotlib==3.6.3
+contourpy==1.0.7
+imageio==2.37.0
 opencv-python==4.11.0.86

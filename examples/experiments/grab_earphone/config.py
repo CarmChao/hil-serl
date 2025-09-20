@@ -27,7 +27,7 @@ USE_JITTER_PENALTY = False
 class RightEnvConfig(DefaultEnvConfig):
     ARM = "dobot"
     CAMERAS = {
-        "wrist": "/camera/color/image_raw", 
+        "wrist": "/service2/camera/color/image_raw", 
         #"wrist2": "/2/camera/color/image_raw", 
         # "side": "/camera_s/color/image_raw",
     }
