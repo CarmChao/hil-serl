@@ -3,7 +3,7 @@ from sensor_msgs.msg import Image
 from cv_bridge import CvBridge
 import cv2
 
-def pick_roi_from_topic(topic="/wrist/color/image_raw"):
+def pick_roi_from_topic(topic="/service1/camera/color/image_raw"):
     bridge = CvBridge()
     img = None
 

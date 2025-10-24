@@ -4,21 +4,18 @@ import time
 from typing import OrderedDict
 from collections import deque
 from colorama import Fore, Style
-import rospy
 from geometry_msgs.msg import Pose
 from sensor_msgs.msg import JointState, Image
 from std_msgs.msg import Float64
 from std_msgs.msg import Header
 
-from tf.transformations import quaternion_from_euler  # 用于欧拉角到四元数的转换
-from tf.transformations import euler_from_quaternion  # 用于欧拉角到四元数的转换
 import jax.numpy as jnp
+
 # from franka_env.utils.rotations import euler_2_quat
 import gymnasium as gym
 import numpy as np
 import requests
 from scipy.spatial.transform import Rotation as R
-from agilex_env.agilex_env import AgilexEnv, DefaultEnvConfig
 
 from gym import Env
 import ctypes
@@ -26,127 +23,15 @@ import posix_ipc
 import mmap
 
 
-class DualAgilexEnv(AgilexEnv):
-    def __init__(
-        self,
-        left_env_config: DefaultEnvConfig = None,
-        right_env_config: DefaultEnvConfig = None,
-        fake_env=False,
-        save_video=False,
-    ):
-
-        self.env_left = AgilexEnv(
-            config=left_env_config, fake_env=fake_env, save_video=save_video
-        )
-
-        # Action/Observation Space
-        action_dim = len(self.env_left.action_space.low) + len(
-            self.env_right.action_space.low
-        )
-        self.action_space = gym.spaces.Box(
-            np.ones((action_dim,), dtype=np.float32) * -1,
-            np.ones((action_dim,), dtype=np.float32),
-        )
-        image_dict = {
-            f"left/{key}": self.env_left.observation_space["images"][key]
-            for key in self.env_left.observation_space["images"].keys()
-        } | {
-            f"right/{key}": self.env_right.observation_space["images"][key]
-            for key in self.env_right.observation_space["images"].keys()
-        }
-
-        state_dict = {
-            f"left/{key}": self.env_left.observation_space["state"][key]
-            for key in self.env_left.observation_space["state"].keys()
-        } | {
-            f"right/{key}": self.env_right.observation_space["state"][key]
-            for key in self.env_right.observation_space["state"].keys()
-        }
-
-        self.observation_space = gym.spaces.Dict(
-            {
-                "state": gym.spaces.Dict(state_dict),
-                "images": gym.spaces.Dict(image_dict),
-            }
-        )
-        self.display_images = False
-        if self.display_images:
-            self.img_queue = queue.Queue()
-            self.displayer = ImageDisplayer(self.img_queue)
-            self.displayer.start()
-
-    def step(self, action: np.ndarray) -> tuple:
-        action_left = action[: len(action) // 2]
-        action_right = action[len(action) // 2 :]
-
-        def step_env_left():
-            global ob_left, reward_left, done_left
-            ob_left, reward_left, done_left, _, _ = self.env_left.step(action_left)
-
-        def step_env_right():
-            global ob_right, reward_right, done_right
-            ob_right, reward_right, done_right, _, _ = self.env_right.step(action_right)
-
-        # Create threads for each function
-        thread_left = threading.Thread(target=step_env_left)
-        thread_right = threading.Thread(target=step_env_right)
-
-        # Start the threads
-        thread_left.start()
-        thread_right.start()
-
-        # Wait for both threads to complete
-        thread_left.join()
-        thread_right.join()
-        ob = self.combine_obs(ob_left, ob_right)
-        if self.display_images:
-            self.img_queue.put(ob["images"])
-        return ob, int(reward_left and reward_right), done_left or done_right, False, {}
-
-    def reset(self, **kwargs):
-        def reset_env_left():
-            global ob_left
-            ob_left, _ = self.env_left.reset(**kwargs)
-
-        def reset_env_right():
-            global ob_right
-            ob_right, _ = self.env_right.reset(**kwargs)
-
-        thread_left = threading.Thread(target=reset_env_left)
-        thread_right = threading.Thread(target=reset_env_right)
-        thread_left.start()
-        thread_right.start()
-        thread_left.join()
-        thread_right.join()
-
-        ob = self.combine_obs(ob_left, ob_right)
-        return ob, {}
-
-    def combine_obs(self, ob_left, ob_right):
-        left_images = {
-            f"left/{key}": ob_left["images"][key] for key in ob_left["images"].keys()
-        }
-        right_images = {
-            f"right/{key}": ob_right["images"][key] for key in ob_right["images"].keys()
-        }
-        left_state = {
-            f"left/{key}": ob_left["state"][key] for key in ob_left["state"].keys()
-        }
-        right_state = {
-            f"right/{key}": ob_right["state"][key] for key in ob_right["state"].keys()
-        }
-        ob = {"state": left_state | right_state, "images": left_images | right_images}
-        return ob
-
 class ForcePenaltyWrapper(gym.Wrapper):
     def __init__(self, env, thresh=20, penalty_coef=1e-3, max_penalty=0.05):
-        '''
+        """
         - force_threshold: float, acceptable force magnitude threshold
         - penalty_coef: float, penalty scaling factor (lambda)
-        '''
+        """
         super().__init__(env)
         self.thresh = thresh
-        self.penalty_coef = penalty_coef    
+        self.penalty_coef = penalty_coef
         self.max_penalty = max_penalty
 
     def compute_penalty(self, force_vector):
@@ -161,7 +46,7 @@ class ForcePenaltyWrapper(gym.Wrapper):
         """
         # Calculate L2 norm of the force vector
         force_norm = np.linalg.norm(force_vector)
-        
+
         # Calculate penalty if force exceeds threshold
         excess_force = max(0.0, force_norm - self.thresh)
         penalty = self.penalty_coef * excess_force
@@ -178,21 +63,23 @@ class ForcePenaltyWrapper(gym.Wrapper):
 
         return observation, reward, terminated, truncated, info
 
-    
+
 class TimePenaltyWrapper(gym.Wrapper):
     def __init__(self, env):
-        '''
+        """
         - force_threshold: float, acceptable force magnitude threshold
         - penalty_coef: float, penalty scaling factor (lambda)
-        '''
+        """
         super().__init__(env)
         self.start_time = time.time()
-    def time_reward(self,t):
+
+    def time_reward(self, t):
         sigmoid = lambda x: 1 / (1 + np.exp(-x))
-        k = 0.5  
-        t_decline = 15  
-        reward = 0.5*sigmoid(-k * (t - t_decline))
+        k = 0.5
+        t_decline = 15
+        reward = 0.5 * sigmoid(-k * (t - t_decline))
         return reward
+
     def reset(self, **kwargs):
         """重置时记录开始时间"""
         self.start_time = time.time()
@@ -202,11 +89,12 @@ class TimePenaltyWrapper(gym.Wrapper):
         """Modifies the :attr:`env` :meth:`step` reward using :meth:`self.reward`."""
         observation, reward, terminated, truncated, info = self.env.step(action)
         if reward > 0:
-            time_used = min(30, time.time() - self.start_time-0.3)  # max 20 s
+            time_used = min(25, time.time() - self.start_time - 0.05)  # max 20 s
             reward += self.time_reward(time_used)
-            print(f'time used: {time_used} s')
+            print(f"time used: {time_used} s")
             print(f"reward: {reward}")
         return observation, reward, terminated, truncated, info
+
 
 class GripperPenaltyWrapper(gym.Wrapper):
     def __init__(self, env, penalty=-0.05):
@@ -229,7 +117,7 @@ class GripperPenaltyWrapper(gym.Wrapper):
         state = observation["state"]
         # print("state shape:", state.shape)
 
-        current_grip_status  = int(state[0, -1])
+        current_grip_status = int(state[0, -1])
 
         info["grasp_penalty"] = 0.0
         # if (action[6] < -0.5 and self.last_left_gripper_pos > 0.85 and (current_grip_status in (0, 3))) or (
@@ -245,77 +133,77 @@ class GripperPenaltyWrapper(gym.Wrapper):
 
         return observation, reward, terminated, truncated, info
 
+
 class JitterPenaltyWrapper(gym.Wrapper):
-    def __init__(self, env, acc=0.03,act=0.03,max_penalty=0.005, history_length=5):
+    def __init__(self, env, acc=0.015, act=0.03, max_penalty=0.005, history_length=5):
         """
         抖动惩罚包装器
-        
+
         Parameters:
         - penalty_coef: float, 抖动惩罚系数
         - max_penalty: float, 最大惩罚值
         - history_length: int, 用于计算抖动的历史动作长度
         """
         super().__init__(env)
-        self.acc_coef=acc
-        self.act_coef=act
+        self.acc_coef = acc
+        self.act_coef = act
         self.max_penalty = max_penalty
         self.history_length = history_length
         self.tcp_vel_history = deque(maxlen=history_length)
         self.action_history = deque(maxlen=history_length)
-    
-    def compute_act_penalty(self, current_action):
-            """
-            计算抖动惩罚
-            
-            Returns:
-            - penalty: float, 抖动惩罚值（负数）
-            """
-            if len(self.action_history) < 2:
-                return 0.0
-            penalty = 0.0
-            
-            # 1. 动作变化率惩罚（检测动作的突然变化）
-            if len(self.action_history) >= 2:
-                action_diff1 = np.array(current_action) - np.array(self.action_history[-1])
-                pos_diff = np.linalg.norm(action_diff1[:3]) * 10
-                ori_diff = np.linalg.norm(action_diff1[3:6]) * 1
 
-                action_jerk = pos_diff + ori_diff
-                print("jerk is",action_jerk)
-                # 动作抖动惩罚
-                if action_jerk > 0.1:  # 阈值可以调整
-                    penalty +=  self.act_coef* action_jerk
-        
-            penalty = min(self.max_penalty, penalty)*(-1)
-            return penalty
+    def compute_act_penalty(self, current_action):
+        """
+        计算抖动惩罚
+
+        Returns:
+        - penalty: float, 抖动惩罚值（负数）
+        """
+        if len(self.action_history) < 2:
+            return 0.0
+        penalty = 0.0
+
+        # 1. 动作变化率惩罚（检测动作的突然变化）
+        if len(self.action_history) >= 2:
+            action_diff1 = np.array(current_action) - np.array(self.action_history[-1])
+            pos_diff = np.linalg.norm(action_diff1[:3]) * 10
+            ori_diff = np.linalg.norm(action_diff1[3:6]) * 1
+
+            action_jerk = pos_diff + ori_diff
+            # 动作抖动惩罚
+            if action_jerk > 0.1:  # 阈值可以调整
+                penalty += self.act_coef * action_jerk
+
+        penalty = min(self.max_penalty, penalty) * (-1)
+        return penalty
 
     def compute_acc_penalty(self, current_tcp_vel):
         """
         计算抖动惩罚
-        
+
         Returns:
         - penalty: float, 抖动惩罚值（负数）
         """
         if len(self.tcp_vel_history) < 2:
             return 0.0
-        
+
         penalty = 0.0
-        
+
         # 1. 动作变化率惩罚（检测动作的突然变化）
         if len(self.tcp_vel_history) >= 2:
             vel_diff1 = np.array(current_tcp_vel) - np.array(self.tcp_vel_history[-1])
             pos_diff = np.linalg.norm(vel_diff1[:3]) * 4
             ori_diff = np.linalg.norm(vel_diff1[3:6]) * 0.8
-            if pos_diff > 0.02:  # 阈值可以调整
-                penalty += self.acc_coef* pos_diff
-            if ori_diff > 0.02:  # 阈值可以调整
-                penalty += self.acc_coef* ori_diff
-        penalty = min(self.max_penalty, penalty)*(-1)
+            if pos_diff > 0.04:  # 阈值可以调整
+                penalty += self.acc_coef * pos_diff
+            if ori_diff > 0.04:  # 阈值可以调整
+                penalty += self.acc_coef * ori_diff
+        penalty = min(self.max_penalty, penalty) * (-1)
         return penalty
 
     def step(self, action):
         observation, rew, terminated, truncated, info = self.env.step(action)
-        if hasattr(self.env, 'curr_end_vel'):
+        if hasattr(self.env, "curr_end_vel"):
             current_tcp_vel = self.env.curr_end_vel
         else:
             if "state" in observation:
@@ -327,7 +215,7 @@ class JitterPenaltyWrapper(gym.Wrapper):
                     current_tcp_vel = np.zeros(6)
             else:
                 current_tcp_vel = np.zeros(6)
-        
+
         # 计算抖动惩罚
         acc_penalty = self.compute_acc_penalty(current_tcp_vel)
         # rew += jitter_penalty
@@ -338,7 +226,7 @@ class JitterPenaltyWrapper(gym.Wrapper):
         action1[3:6] *= 0.05
         jitter_penalty = self.compute_act_penalty(action1)
         self.action_history.append(action1)
-        
+
         # 添加调试信息
         if "act_penalty" not in info:
             info["act_penalty"] = jitter_penalty
@@ -346,15 +234,13 @@ class JitterPenaltyWrapper(gym.Wrapper):
             info["acc_penalty"] = acc_penalty
 
         return observation, rew, terminated, truncated, info
-    
+
     def reset(self, **kwargs):
         """重置时清空历史记录"""
         # self.action_history.clear()
         # self.tcp_pos_history.clear()
         self.tcp_vel_history.clear()
         return self.env.reset(**kwargs)
-
-
 
 
 import copy
@@ -514,70 +400,12 @@ class DualRelativeFrame(gym.Wrapper):
         return action
 
 
-class DualExpertIntervWrapper(gym.ActionWrapper):
-    def __init__(self, env, action_indices=None):
-        super().__init__(env)
-
-        self.gripper_enabled = True
-        if self.action_space.shape == (6,):
-            self.gripper_enabled = False
-
-        self.expert = SpaceMouseExpert()
-        self.left, self.right = False, False
-        self.action_indices = action_indices
-
-    def action(self, action: np.ndarray) -> np.ndarray:
-        """
-        Input:
-        - action: policy action
-        Output:
-        - action: spacemouse action if nonezero; else, policy action
-        """
-        if self.AgilexMasterControlMode:
-            left_action = self.env_left.curr_end_pos
-            euler = euler_from_quaternion(action[3:])
-            left_action[3:6] = euler
-            left_action[6] = self.env_left.curr_gripper_pos
-            right_action = self.env_right.curr_end_pos
-            euler = euler_from_quaternion(action[3:])
-            right_action[3:6] = euler
-            normalized_pos = self.env_right.curr_gripper_pos*13.3
-            if normalized_pos > 0.85:
-                right_action[6] = 1 
-            elif normalized_pos < 0.4:
-                right_action[6] = -1
-            else:
-                right_action[6] = 0
-            print(right_action[6], " ", normalized_pos)
-            action = np.concatenate(left_action, right_action)
-            return action, True
-
-    def step(self, action):
-        self.env.control_arm = True
-        new_action, replaced = self.action(action)
-        if replaced:
-            self.env.control_arm = False
-
-        obs, rew, done, truncated, info = self.env.step(new_action)
-        if replaced:
-            info["intervene_action"] = new_action
-        info["left"] = self.left
-        info["right"] = self.right
-        return obs, rew, done, truncated, info
-
-
 from pynput import keyboard
 
 
 class ExpertIntervWrapper(gym.ActionWrapper):
     def __init__(self, env, action_indices=None):
         super().__init__(env)
-        # Subscribe master node seem it as expert
-        if rospy.get_node_uri():
-            print("Node has been initialzed already")
-        else:
-            rospy.init_node(f"hilserl_agilex_env_wrapper", anonymous=True)
-
         self.gripper_enabled = True
         if self.action_space.shape == (6,):
             self.gripper_enabled = False
@@ -586,20 +414,6 @@ class ExpertIntervWrapper(gym.ActionWrapper):
         self.expert_pos_deque = deque()
         self.expert_gripper_deque = deque()
 
-        self.expert_pos_sub = rospy.Subscriber(
-            "/left/end_pose_quat",
-            Pose,
-            self.update_expert_pos,
-            queue_size=100,
-            tcp_nodelay=True,
-        )
-        self.expert_gripper_sub = rospy.Subscriber(
-            "/left/gripper_angle",
-            Float64,
-            self.update_expert_gripper,
-            queue_size=100,
-            tcp_nodelay=True,
-        )
         self.AgilexMasterControlMode = False
         self.has_align_expert = False
         self.listener_thread = threading.Thread(
@@ -611,7 +425,7 @@ class ExpertIntervWrapper(gym.ActionWrapper):
 
     def on_press(self, key):
         try:
-            #if key == keyboard.Key.space:
+            # if key == keyboard.Key.space:
             #    if self.AgilexMasterControlMode:
             #        print(Fore.RED + "Exit interve mode" + Style.RESET_ALL)
             #        self.AgilexMasterControlMode = False
@@ -621,11 +435,11 @@ class ExpertIntervWrapper(gym.ActionWrapper):
             #    else:
             #        print(Fore.GREEN + "Enter interve mode" + Style.RESET_ALL)
             #        self.AgilexMasterControlMode = True
-            if key.char == 'd':
+            if key.char == "d":
                 self.has_done = True
-            if key.char == 's':
+            if key.char == "s":
                 print(f"set success {self.has_success}")
-                self.has_success = True 
+                self.has_success = True
             # if key.char == 'o':
             #     print("open gripper")
             #     self._lift_and_open_gripper()
@@ -643,15 +457,15 @@ class ExpertIntervWrapper(gym.ActionWrapper):
             # 上升5厘米
             lift_pos = current_pos.copy()
             lift_pos[2] += 0.05  # 上升5厘米
-            
+
             # 发送位置命令
             self.env.robot.send_pos_command(lift_pos)
             time.sleep(0.5)  # 等待移动完成
-            
+
             # 张开夹爪
             self.env.robot.send_gripper_command(1.0)  # 1.0表示张开
             time.sleep(0.5)  # 等待夹爪动作完成
-            
+
             # print(f"机械臂已上升至: {lift_pos[:3]}, 夹爪已张开")
         except Exception as e:
             print(f"执行上升和张开夹爪操作时出错: {e}")
@@ -662,11 +476,11 @@ class ExpertIntervWrapper(gym.ActionWrapper):
             # 先闭合夹爪
             self.env.robot.send_gripper_command(-1.0)  # -1.0表示闭合
             time.sleep(1.0)  # 等待夹爪闭合
-            
+
             # 回到reset位置
             reset_pos = self.env.resetpos.copy()
             self.env.interpolate_move(reset_pos, timeout=2.0)
-            
+
             # print(f"夹爪已闭合，机械臂已回到reset位置: {reset_pos[:3]}")
         except Exception as e:
             print(f"执行闭合夹爪和回到reset位置操作时出错: {e}")
@@ -713,9 +527,9 @@ class ExpertIntervWrapper(gym.ActionWrapper):
             wait_start = time.time()
             while True:
                 action_arm_pos = np.array(self.env.curr_end_pos)
-                #if len(self.expert_pos_deque) == 0:
+                # if len(self.expert_pos_deque) == 0:
                 #    return action, False
-                expert_arm_pos = [] #self.expert_pos_deque[-1]
+                expert_arm_pos = []  # self.expert_pos_deque[-1]
                 print(f"wraper action {self.has_align_expert}")
                 print(f"wraper expert {expert_arm_pos}")
                 if not self.has_align_expert and not self.is_pos_close(
@@ -731,15 +545,17 @@ class ExpertIntervWrapper(gym.ActionWrapper):
             # action_arm_pos = np.array(self.expert_pos_deque[-(min(40, len(self.expert_pos_deque)))])
             rot_expert = R.from_quat(expert_arm_pos[3:])
             rot_curr = R.from_quat(action_arm_pos[3:])
-            euler = (rot_expert*rot_curr.inv()).as_euler('xyz')
-            euler = euler/self.env.action_scale[1]
+            euler = (rot_expert * rot_curr.inv()).as_euler("xyz")
+            euler = euler / self.env.action_scale[1]
             expert_action = expert_arm_pos
-            expert_action[:3] = (expert_action[:3] - action_arm_pos[:3])/self.env.action_scale[0]
-            expert_action[3:6] = euler #[euler[1], euler[2], euler[0]]
+            expert_action[:3] = (
+                expert_action[:3] - action_arm_pos[:3]
+            ) / self.env.action_scale[0]
+            expert_action[3:6] = euler  # [euler[1], euler[2], euler[0]]
             if len(self.expert_gripper_deque) > 0:
-                normalized_pos = self.expert_gripper_deque[-1]*13.3
+                normalized_pos = self.expert_gripper_deque[-1] * 13.3
                 if normalized_pos > 0.85:
-                    expert_action[6] = 1 
+                    expert_action[6] = 1
                 elif normalized_pos < 0.4:
                     expert_action[6] = -1
                 else:
@@ -772,7 +588,7 @@ class ExpertIntervWrapper(gym.ActionWrapper):
         # 计算位置误差
         pos1, pos2 = np.array(q1[:3]), np.array(q2[:3])
         pos_error = np.linalg.norm(pos1 - pos2)
-        print(f"pos error { pos_error}, rot error {rot_error}")
+        print(f"pos error {pos_error}, rot error {rot_error}")
         # 判断是否接近
         is_close = pos_error < 0.1 and rot_error < 0.3
         return is_close
@@ -788,11 +604,10 @@ class ExpertIntervWrapper(gym.ActionWrapper):
             info["intervene_action"] = new_action
         # print(f"has_interved {replaced}")
         if self.has_success:
-            rew = 1.5
+            rew = 1.0
         elif self.has_done:
             rew = 0
-        
-        done = done or self.has_done or rew>0 or truncated
+
+        done = done or self.has_done or rew > 0 or truncated
 
         return obs, rew, done, truncated, info
-

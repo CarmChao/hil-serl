@@ -379,7 +379,7 @@ class RobotRosInterface:
             "grip_status": self.grip_status,
         }
         if self.display_image:
-            display_key = ['wrist', 'wrist2','side']
+            display_key = ['wrist', 'wrist2','cls']
             dis_images = {}
             for key in display_key:
                 if key in self.wrist_img.keys():

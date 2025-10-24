@@ -1,3 +1,4 @@
+from tabnanny import verbose
 import time
 from gymnasium import Env, spaces
 import gymnasium as gym
@@ -11,13 +12,15 @@ from franka_env.envs.franka_env import FrankaEnv
 from typing import List
 from ultralytics import YOLO
 import cv2
+from ultralytics.utils import LOGGER
 
 sigmoid = lambda x: 1 / (1 + np.exp(-x))
+
 
 class HumanClassifierWrapper(gym.Wrapper):
     def __init__(self, env):
         super().__init__(env)
-    
+
     def step(self, action):
         obs, rew, done, truncated, info = self.env.step(action)
         if done:
@@ -28,13 +31,14 @@ class HumanClassifierWrapper(gym.Wrapper):
                     break
                 except:
                     continue
-        info['succeed'] = rew
+        info["succeed"] = rew
         return obs, rew, done, truncated, info
-    
+
     def reset(self, **kwargs):
         obs, info = self.env.reset(**kwargs)
         return obs, info
-    
+
+
 class MultiCameraBinaryRewardClassifierWrapper(gym.Wrapper):
     """
     This wrapper uses the camera images to compute the reward,
@@ -45,19 +49,15 @@ class MultiCameraBinaryRewardClassifierWrapper(gym.Wrapper):
         super().__init__(env)
         self.target_hz = target_hz
         self.model_path = model_path
-        self.model = YOLO(model_path)
-    def compute_reward(self, obs):
-        if self.reward_classifier_func is not None:
-            return self.reward_classifier_func(obs)
-        return 0
+        self.model = YOLO(model_path, verbose=False)
 
     def step(self, action):
         start_time = time.time()
         obs, rew, done, truncated, info = self.env.step(action)
-         
+
         # success, img = cv2.imencode('.jpg', image_array)
         # start_time1 = time.time()
-        results = self.model(obs["side"][0])
+        results = self.model(self.robot.wrist_img["cls"], verbose=True)
         # tim=time.time()-start_time1
         # print("yolov11 cost",tim)
         predicted_label = results[0].names[results[0].probs.top1]  # 这才是字符串
@@ -66,27 +66,28 @@ class MultiCameraBinaryRewardClassifierWrapper(gym.Wrapper):
             predrew = 1
         else:
             predrew = 0
-        
-        rew = min(predrew,rew)
-        done = done or truncated or rew>0
-        info['succeed'] = bool(rew)
+
+        rew = max(predrew, rew)
+        done = done or truncated or rew > 0
+        info["succeed"] = bool(rew)
         if self.target_hz is not None:
-            time.sleep(max(0, 1/self.target_hz - (time.time() - start_time)))
-            
+            # time.sleep(max(0, 1/self.target_hz - (time.time() - start_time)))
+            pass
+
         return obs, rew, done, truncated, info
 
     def reset(self, **kwargs):
         obs, info = self.env.reset(**kwargs)
-        info['succeed'] = False
+        info["succeed"] = False
         return obs, info
-    
-    
+
+
 class MultiStageBinaryRewardClassifierWrapper(gym.Wrapper):
     def __init__(self, env: Env, reward_classifier_func: List[callable]):
         super().__init__(env)
         self.reward_classifier_func = reward_classifier_func
         self.received = [False] * len(reward_classifier_func)
-    
+
     def compute_reward(self, obs):
         rewards = [0] * len(self.reward_classifier_func)
         for i, classifier_func in enumerate(self.reward_classifier_func):
@@ -104,14 +105,16 @@ class MultiStageBinaryRewardClassifierWrapper(gym.Wrapper):
     def step(self, action):
         obs, rew, done, truncated, info = self.env.step(action)
         rew = max(self.compute_reward(obs), rew)
-        done = (done or all(self.received)) # either environment done or all rewards satisfied
-        info['succeed'] = all(self.received)
+        done = done or all(
+            self.received
+        )  # either environment done or all rewards satisfied
+        info["succeed"] = all(self.received)
         return obs, rew, done, truncated, info
 
     def reset(self, **kwargs):
         obs, info = self.env.reset(**kwargs)
         self.received = [False] * len(self.reward_classifier_func)
-        info['succeed'] = False
+        info["succeed"] = False
         return obs, info
 
 
@@ -187,10 +190,11 @@ class DualQuat2EulerWrapper(gym.ObservationWrapper):
             (tcp_pose[:3], R.from_quat(tcp_pose[3:]).as_euler("xyz"))
         )
         return observation
-    
+
     def reset(self, **kwargs):
         obs, info = self.env.reset(**kwargs)
         return self.observation(obs), info
+
 
 class GripperCloseEnv(gym.ActionWrapper):
     """
@@ -214,11 +218,11 @@ class GripperCloseEnv(gym.ActionWrapper):
         if "intervene_action" in info:
             info["intervene_action"] = info["intervene_action"][:6]
         return obs, rew, done, truncated, info
-    
+
     def reset(self, **kwargs):
         return self.env.reset(**kwargs)
 
-    
+
 class SpacemouseIntervention(gym.ActionWrapper):
     def __init__(self, env, action_indices=None):
         super().__init__(env)
@@ -234,6 +238,30 @@ class SpacemouseIntervention(gym.ActionWrapper):
     def reset(self, **kwargs):
         return self.env.reset(**kwargs)
 
+    import numpy as np
+
+    def adj_tool2ef(self, tool_rel):
+        """
+        Convert tool twist to end effector twist
+        tool_pose: 4x4 homogeneous transform matrix {}^{ee}T_{tool}
+        return: 6x6 adjoint matrix Ad({}^{ee}T_{tool})
+        """
+        # 旋转和平移
+        R = tool_rel[0:3, 0:3]
+        p = tool_rel[0:3, 3]
+
+        # 平移向量的反对称矩阵
+        px, py, pz = p
+        p_hat = np.array([[0, -pz, py], [pz, 0, -px], [-py, px, 0]])
+
+        # 构造 6x6 adjoint
+        Ad = np.zeros((6, 6))
+        Ad[0:3, 0:3] = R
+        Ad[0:3, 3:6] = p_hat @ R
+        Ad[3:6, 3:6] = R
+
+        return Ad
+
     def action(self, action: np.ndarray) -> np.ndarray:
         """
         Input:
@@ -241,13 +269,23 @@ class SpacemouseIntervention(gym.ActionWrapper):
         Output:
         - action: spacemouse action if nonezero; else, policy action
         """
-        expert_a, buttons = self.expert.get_action()
+        e_action, buttons = self.expert.get_action()
         self.left, self.right = tuple(buttons)
         intervened = False
-        
-        if np.linalg.norm(expert_a) > 0.001 or (self.left or self.right):
+        Tr = np.zeros((4, 4))  # 初始化 4x4 零矩阵
+        np.fill_diagonal(Tr, 1)  # 填单位阵
+        tool_rel = [0.0, 0.13885, 0.1585]
+        quat = self.robot.curr_end_pos[3:]
+        R_we = R.from_quat(quat).as_matrix()
+        w_rel = R_we @ tool_rel
+        Tr[0:3, 3] = w_rel
+        adj_tool2ef = self.adj_tool2ef(Tr)
+        xyz_delta = np.array([e_action[0], e_action[2], -e_action[1]])
+        euler = np.array([e_action[3], e_action[5], -e_action[4]])
+        e_action = np.concatenate([xyz_delta, euler])
+        e_action = adj_tool2ef @ e_action
+        if np.linalg.norm(e_action) > 0.001 or (self.left or self.right):
             intervened = True
-
         if self.gripper_enabled:
             if self.left:  # close gripper
                 gripper_action = np.random.uniform(-1, -0.9, size=(1,))
@@ -257,22 +295,14 @@ class SpacemouseIntervention(gym.ActionWrapper):
                 intervened = True
             else:
                 gripper_action = np.zeros((1,))
-            expert_a = np.concatenate((expert_a, gripper_action), axis=0)
-            expert_a[:6] += np.random.uniform(-0.05, 0.05, size=6)
-
-        if self.action_indices is not None:
-            filtered_expert_a = np.zeros_like(expert_a)
-            filtered_expert_a[self.action_indices] = expert_a[self.action_indices]
-            expert_a = filtered_expert_a
+            e_action = np.concatenate((e_action, gripper_action), axis=0)
 
         if intervened:
-            print(f"interved a {expert_a}")
-            return expert_a, True
-
+            return e_action, True
+        action[6] = 0
         return action, False
 
     def step(self, action):
-
         new_action, replaced = self.action(action)
 
         obs, rew, done, truncated, info = self.env.step(new_action)
@@ -280,9 +310,11 @@ class SpacemouseIntervention(gym.ActionWrapper):
             info["intervene_action"] = new_action
         info["left"] = self.left
         info["right"] = self.right
-        if self.left:
-            rew = 1
+        print(f"interved: {replaced}, step action: {new_action}")
+        # if self.left:
+        #    rew = 1
         return obs, rew, done, truncated, info
+
 
 class DualSpacemouseIntervention(gym.ActionWrapper):
     def __init__(self, env, action_indices=None, gripper_enabled=True):
@@ -304,7 +336,6 @@ class DualSpacemouseIntervention(gym.ActionWrapper):
         intervened = False
         expert_a, buttons = self.expert.get_action()
         self.left1, self.left2, self.right1, self.right2 = tuple(buttons)
-
 
         if self.gripper_enabled:
             if self.left1:  # close gripper
@@ -342,7 +373,6 @@ class DualSpacemouseIntervention(gym.ActionWrapper):
         return action, False
 
     def step(self, action):
-
         new_action, replaced = self.action(action)
 
         obs, rew, done, truncated, info = self.env.step(new_action)
@@ -353,7 +383,7 @@ class DualSpacemouseIntervention(gym.ActionWrapper):
         info["right1"] = self.right1
         info["right2"] = self.right2
         return obs, rew, done, truncated, info
-    
+
     def reset(self, **kwargs):
         return self.env.reset(**kwargs)
 
@@ -387,29 +417,30 @@ class GripperPenaltyWrapper(gym.RewardWrapper):
         self.last_gripper_pos = observation["state"][0, 0]
         return observation, reward, terminated, truncated, info
 
+
 class DualGripperPenaltyWrapper(gym.RewardWrapper):
     def __init__(self, env, penalty=0.1):
         super().__init__(env)
         assert env.action_space.shape == (14,)
         self.penalty = penalty
-        self.last_gripper_pos_left = 0 #TODO: this assume gripper starts opened
-        self.last_gripper_pos_right = 0 #TODO: this assume gripper starts opened
-    
+        self.last_gripper_pos_left = 0  # TODO: this assume gripper starts opened
+        self.last_gripper_pos_right = 0  # TODO: this assume gripper starts opened
+
     def reward(self, reward: float, action) -> float:
-        if (action[6] < -0.5 and self.last_gripper_pos_left==0):
+        if action[6] < -0.5 and self.last_gripper_pos_left == 0:
             reward -= self.penalty
             self.last_gripper_pos_left = 1
-        elif (action[6] > 0.5 and self.last_gripper_pos_left==1):
+        elif action[6] > 0.5 and self.last_gripper_pos_left == 1:
             reward -= self.penalty
             self.last_gripper_pos_left = 0
-        if (action[13] < -0.5 and self.last_gripper_pos_right==0):
+        if action[13] < -0.5 and self.last_gripper_pos_right == 0:
             reward -= self.penalty
             self.last_gripper_pos_right = 1
-        elif (action[13] > 0.5 and self.last_gripper_pos_right==1):
+        elif action[13] > 0.5 and self.last_gripper_pos_right == 1:
             reward -= self.penalty
             self.last_gripper_pos_right = 0
         return reward
-    
+
     def step(self, action):
         """Modifies the :attr:`env` :meth:`step` reward using :meth:`self.reward`."""
         observation, reward, terminated, truncated, info = self.env.step(action)

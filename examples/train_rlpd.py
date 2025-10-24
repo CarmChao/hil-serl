@@ -27,7 +27,7 @@ from serl_launcher.agents.continuous.sac_hybrid_single import SACAgentHybridSing
 from serl_launcher.agents.continuous.sac_hybrid_dual import SACAgentHybridDualArm
 from serl_launcher.utils.timer_utils import Timer
 from serl_launcher.utils.train_utils import concat_batches
-from ros_robot_env.ros_robot_interface import RobotRosInterface
+from ros_robot_env.ros2_robot_interface import RobotRosInterface
 from agentlace.trainer import TrainerServer, TrainerClient
 from agentlace.data.data_store import QueuedDataStore
 
@@ -69,25 +69,30 @@ sharding = jax.sharding.PositionalSharding(devices)
 def print_green(x):
     return print("\033[92m {}\033[00m".format(x))
 
+
 def has_checkpoint_folder(directory):
     if not os.path.exists(directory):
         return False
     # 获取目录下的所有文件和文件夹
     items = os.listdir(directory)
-    
+
     # 遍历所有项，检查是否存在以 "checkpoint_" 开头的文件夹
     for item in items:
         item_path = os.path.join(directory, item)
         if os.path.isdir(item_path) and item.startswith("checkpoint_"):
             return True
     return False
+
+
 def remove_xy(observation):
-    removed = observation['state'][0][2:]
-    observation['state'] = removed[None, :]
+    removed = observation["state"][0][2:]
+    observation["state"] = removed[None, :]
     return observation
+
+
 def convert_image_format(transition):
     """将图像从(C,H,W)格式转换为(H,W,C)格式，并调整尺寸"""
-    image_keys = ['wrist', 'wrist2', 'wrist2_depth', 'wrist_depth']
+    image_keys = ["wrist", "wrist2", "wrist2_depth", "wrist_depth"]
 
     for key in ["observations", "next_observations"]:
         if key in transition:
@@ -100,14 +105,16 @@ def convert_image_format(transition):
                         # 去掉batch维度并转换为channel-last
                         img = img[0]  # (3, H, W)
                         img = np.transpose(img, (1, 2, 0))  # (H, W, 3)
-                        img = cv2.resize(img, (128, 128))   # 调整到期望尺寸
+                        img = cv2.resize(img, (128, 128))  # 调整到期望尺寸
                         obs[img_key] = img
                     elif len(img.shape) == 3 and img.shape[0] == 3:  # (3, H, W)
                         # 转换为channel-last
                         img = np.transpose(img, (1, 2, 0))  # (H, W, 3)
-                        img = cv2.resize(img, (128, 128))   # 调整到期望尺寸
+                        img = cv2.resize(img, (128, 128))  # 调整到期望尺寸
                         obs[img_key] = img
     return transition
+
+
 ##############################################################################
 
 
@@ -129,14 +136,14 @@ def actor(agent, data_store, intvn_data_store, env, sampling_rng):
         agent = agent.replace(state=ckpt)
 
         for episode in range(FLAGS.eval_n_trajs):
-            while gl_stop_state.value:
-                time.sleep(0.5)
             obs, _ = env.reset()
             if FLAGS.remove_xy:
                 obs = remove_xy(obs)
             done = False
             start_time = time.time()
             while not done:
+                while gl_stop_state.value:
+                    time.sleep(0.5)
                 sampling_rng, key = jax.random.split(sampling_rng)
                 actions, _ = agent.sample_actions(
                     observations=jax.device_put(obs), argmax=True, seed=key
@@ -150,11 +157,7 @@ def actor(agent, data_store, intvn_data_store, env, sampling_rng):
 
                 if done:
                     if reward:
-                        dt = time.time() - start_time
-                        time_list.append(dt)
-                        env.robot.move_z(-0.01)
-                        time.sleep(1.5)
-                        print(dt)
+                        pass
 
                     success_counter += int(reward > 0)
                     env.has_done = False
@@ -222,6 +225,7 @@ def actor(agent, data_store, intvn_data_store, env, sampling_rng):
             time.sleep(0.5)
         timer.tick("total")
         with timer.context("sample_actions"):
+            start_infer = time.perf_counter()
             if step < config.random_steps:
                 actions = env.action_space.sample()
             else:
@@ -232,10 +236,12 @@ def actor(agent, data_store, intvn_data_store, env, sampling_rng):
                     argmax=False,
                 )
                 actions = np.asarray(jax.device_get(actions))
-                print('grasp_q_values:', grasp_q_values)
+            end_infer = time.perf_counter()
         # Step environment
         with timer.context("step_env"):
+            start_step = time.perf_counter()
             next_obs, reward, done, truncated, info = env.step(actions)
+            end_step = time.perf_counter()
             if FLAGS.remove_xy:
                 next_obs = remove_xy(next_obs)
             if "left" in info:
@@ -252,7 +258,13 @@ def actor(agent, data_store, intvn_data_store, env, sampling_rng):
                 already_intervened = True
             else:
                 already_intervened = False
-            running_return += reward+info["grasp_penalty"]+info["acc_penalty"]+info["force_penalty"]
+            running_return = (
+                reward
+                + info["grasp_penalty"]
+                + info["acc_penalty"]
+                + info["force_penalty"]
+            )
+
             transition = dict(
                 observations=obs,
                 actions=actions,
@@ -263,20 +275,12 @@ def actor(agent, data_store, intvn_data_store, env, sampling_rng):
             )
             if "grasp_penalty" in info:
                 transition["grasp_penalty"] = info["grasp_penalty"]
-            else:
-                print_green("no grasp_penalty")
             if "acc_penalty" in info:
                 transition["acc_penalty"] = info["acc_penalty"]
-            else:
-                print_green("no acc_penalty")
             if "force_penalty" in info:
                 transition["force_penalty"] = info["force_penalty"]
-            else:
-                print_green("no force_penalty")
             if "act_penalty" in info:
                 transition["act_penalty"] = info["act_penalty"]
-            else:
-                print_green("no act_penalty")
             data_store.insert(transition)
             transitions.append(copy.deepcopy(transition))
             if already_intervened:
@@ -285,6 +289,7 @@ def actor(agent, data_store, intvn_data_store, env, sampling_rng):
 
             obs = next_obs
             if done or truncated:
+                print_green(f"Reward: {reward}")
                 info["episode"]["intervention_count"] = intervention_count
                 info["episode"]["intervention_steps"] = intervention_steps
                 stats = {"environment": info}  # send stats to the learner to log
@@ -294,9 +299,7 @@ def actor(agent, data_store, intvn_data_store, env, sampling_rng):
                 intervention_count = 0
                 intervention_steps = 0
                 already_intervened = False
-                print_green("update client")
                 res = client.update()
-                print_green(f"finish update client, res {res}")
                 obs, _ = env.reset()
                 if FLAGS.remove_xy:
                     obs = remove_xy(obs)
@@ -383,7 +386,7 @@ def learner(rng, agent, replay_buffer, demo_buffer, wandb_logger=None):
     # 50/50 sampling from RLPD, half from demo and half from online experience
     replay_iterator = replay_buffer.get_iterator(
         sample_args={
-            "batch_size": config.batch_size ,
+            "batch_size": config.batch_size,
             "pack_obs_and_next_obs": True,
         },
         device=sharding.replicate(),
@@ -409,6 +412,7 @@ def learner(rng, agent, replay_buffer, demo_buffer, wandb_logger=None):
         )
     print_green(f"buffer size before step {len(replay_buffer)}")
     global gl_stop_state
+    learner_hz = 10
     for step in tqdm.tqdm(
         range(start_step, config.max_steps), dynamic_ncols=True, desc="learner"
     ):
@@ -416,30 +420,31 @@ def learner(rng, agent, replay_buffer, demo_buffer, wandb_logger=None):
         # This makes training on GPU faster by reducing the large batch transfer time from CPU to GPU
         while gl_stop_state.value and gl_stop_learner:
             time.sleep(0.5)
+        update_start_t = time.time()
         for critic_step in range(config.cta_ratio - 1):
             with timer.context("sample_replay_buffer"):
                 batch = next(replay_iterator)
-                # demo_batch = next(demo_iterator)
-                # batch = concat_batches(batch, demo_batch, axis=0)
+                demo_batch = next(demo_iterator)
+                batch = concat_batches(batch, demo_batch, axis=0)
 
             with timer.context("train_critics"):
-                #print("before update critic")
+                # print("before update critic")
                 agent, critics_info = agent.update(
                     batch,
                     networks_to_update=train_critic_networks_to_update,
                 )
-                #print("after update critic")
+                # print("after update critic")
 
         with timer.context("train"):
             batch = next(replay_iterator)
-            # demo_batch = next(demo_iterator)
-            # batch = concat_batches(batch, demo_batch, axis=0)
-            #print("before update actor")
+            demo_batch = next(demo_iterator)
+            batch = concat_batches(batch, demo_batch, axis=0)
+            # print("before update actor")
             agent, update_info = agent.update(
                 batch,
                 networks_to_update=train_networks_to_update,
             )
-            #print("after update actor")
+            # print("after update actor")
         # publish the updated network
         if step > 0 and step % (config.steps_per_update) == 0:
             agent = jax.block_until_ready(agent)
@@ -457,6 +462,8 @@ def learner(rng, agent, replay_buffer, demo_buffer, wandb_logger=None):
             checkpoints.save_checkpoint(
                 os.path.abspath(FLAGS.checkpoint_path), agent.state, step=step, keep=100
             )
+        update_end_t = time.time()
+        time.sleep(max(0.0, 1.0 / learner_hz - (update_end_t - update_start_t)))
 
 
 ##############################################################################
@@ -469,10 +476,13 @@ import ctypes
 SHM_NAME = "/shared_state"
 SEM_NAME = "/pause_state"
 
+
 def init_shared_state():
     """初始化共享内存和信号量"""
     # 创建共享内存（存储一个布尔值）
-    shm = posix_ipc.SharedMemory(SHM_NAME, flags=posix_ipc.O_CREAT, size=ctypes.sizeof(ctypes.c_bool))
+    shm = posix_ipc.SharedMemory(
+        SHM_NAME, flags=posix_ipc.O_CREAT, size=ctypes.sizeof(ctypes.c_bool)
+    )
     # 映射共享内存
     shared_data = mmap.mmap(shm.fd, shm.size)
     os.close(shm.fd)  # 关闭文件描述符，mmap仍有效
@@ -480,6 +490,7 @@ def init_shared_state():
     # 初始化信号量（初始值为1，表示未锁定）
     sem = posix_ipc.Semaphore(SEM_NAME, flags=posix_ipc.O_CREAT, initial_value=1)
     return shared_data, sem
+
 
 def cleanup_shared_state(shared_data, sem):
     """清理资源"""
@@ -494,12 +505,16 @@ def cleanup_shared_state(shared_data, sem):
         except posix_ipc.ExistentialError:
             pass  # 忽略已释放的错误
 
+
 gl_stop_state = None
 gl_sem = None
 gl_stop_learner = True
 gl_listener_thread = None
+
+
 def start_key_listen_thread():
     global gl_stop_state, gl_sem, gl_listener_thread
+
     def on_press(key):
         global gl_stop_state, gl_sem
         try:
@@ -519,9 +534,7 @@ def start_key_listen_thread():
         with keyboard.Listener(on_press=on_press) as listener:
             listener.join()
 
-    gl_listener_thread = threading.Thread(
-        target=start_keyboard_listener, daemon=True
-    )
+    gl_listener_thread = threading.Thread(target=start_keyboard_listener, daemon=True)
     gl_listener_thread.start()
 
 
@@ -531,10 +544,12 @@ def handler(sig, frame):
     cleanup_shared_state(shared_data, gl_sem)
     sys.exit(0)
 
+
 def main(_):
     use_ros2 = True
     if use_ros2:
         import rclpy
+
         rclpy.init()
     signal.signal(signal.SIGINT, handler)
     global gl_stop_state, gl_sem, shared_data
@@ -553,7 +568,7 @@ def main(_):
     env = config.get_environment(
         fake_env=FLAGS.learner,
         save_video=FLAGS.save_video,
-        classifier= True,
+        classifier=True,
     )
     robot = RobotRosInterface(env.config)
     env.set_robot(robot)
@@ -562,7 +577,7 @@ def main(_):
     print(f"env observe space {env.observation_space}")
     print(f"env action space {env.action_space}")
     rng, sampling_rng = jax.random.split(rng)
-    
+
     if (
         config.setup_mode == "single-arm-fixed-gripper"
         or config.setup_mode == "dual-arm-fixed-gripper"
@@ -582,7 +597,7 @@ def main(_):
             obs = remove_xy(obs)
         agent: SACAgentHybridSingleArm = make_sac_pixel_agent_hybrid_single_arm(
             seed=FLAGS.seed,
-            sample_obs= obs,
+            sample_obs=obs,
             sample_action=env.action_space.sample(),
             image_keys=config.image_keys,
             encoder_type=config.encoder_type,
@@ -606,10 +621,14 @@ def main(_):
     # need the jnp.array to avoid a bug where device_put doesn't recognize primitives
     # agent = jax.device_put(jax.tree_map(jnp.array, agent.), sharding.replicate())
     # 模型系数放到GPU上
-    params_on_gpu = jax.device_put(jax.tree_map(jnp.array, agent.state.params), sharding.replicate())
+    params_on_gpu = jax.device_put(
+        jax.tree_map(jnp.array, agent.state.params), sharding.replicate()
+    )
     agent = agent.replace(state=agent.state.replace(params=params_on_gpu))
 
-    if FLAGS.checkpoint_path is not None and has_checkpoint_folder(FLAGS.checkpoint_path):
+    if FLAGS.checkpoint_path is not None and has_checkpoint_folder(
+        FLAGS.checkpoint_path
+    ):
         input("Checkpoint path already exists. Press Enter to resume training.")
         ckpt = checkpoints.restore_checkpoint(
             os.path.abspath(FLAGS.checkpoint_path),
@@ -676,7 +695,12 @@ def main(_):
                     for transition in transitions:
                         transition = convert_image_format(transition)
                         if "infos" in transition:
-                            for key in ["grasp_penalty", "act_penalty", "acc_penalty", "force_penalty"]:
+                            for key in [
+                                "grasp_penalty",
+                                "act_penalty",
+                                "acc_penalty",
+                                "force_penalty",
+                            ]:
                                 if key in transition["infos"]:
                                     transition[key] = transition["infos"][key]
 

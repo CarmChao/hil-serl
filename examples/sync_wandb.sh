@@ -1,4 +1,5 @@
-export WANDB_API_KEY=cbacbd4d69837b2f36b650e8682607b8910fa76c
+export WANDB_API_KEY=0a88034024ec899c79a9809b84c3a4f01c8b191d
+
 #matched_paths=($1)
 #echo $1
 #
@@ -6,4 +7,4 @@ export WANDB_API_KEY=cbacbd4d69837b2f36b650e8682607b8910fa76c
 #for path in "${matched_paths[@]}"; do
 #    echo "匹配的路径: $path"
 #done
-wandb sync --entity 724183484zz-personal $1
+wandb sync --entity zjq19990202-technical-university-of-munich offline-run-20251023_180159-plug_cable_20251023_180159

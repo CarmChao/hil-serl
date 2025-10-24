@@ -4,6 +4,7 @@ from sensor_msgs.msg import JointState
 from geometry_msgs.msg import Pose, Twist, WrenchStamped
 from std_msgs.msg import Float64, Int32
 from sensor_msgs.msg import Image
+from rclpy.qos import qos_profile_sensor_data
 from cv_bridge import CvBridge
 import numpy as np
 import cv2
@@ -11,15 +12,40 @@ import copy
 import threading
 import time
 from functools import partial 
+import queue
+
+class ImageDisplayer(threading.Thread):
+    def __init__(self, queue, name):
+        threading.Thread.__init__(self)
+        self.queue = queue
+        self.daemon = True  # make this a daemon thread
+        self.name = name
+
+    def run(self):
+        while True:
+            img_array = self.queue.get()  # retrieve an image from the queue
+            if img_array is None:  # None is our signal to exit
+                time.sleep(0.01)
+                continue
+
+            frame = np.concatenate(
+                [
+                    cv2.resize(v, (128, 128))
+                    for k, v in img_array.items()
+                    if "full" not in k
+                ],
+                axis=1,
+            )
+            cv2.imshow(self.name, frame)
+            cv2.waitKey(1)
+
+
+##############################################################################
 
 class RobotRosInterface(Node):
     def __init__(self, config):
         super().__init__("robot_ros_interface")
-        self.config = config
-        self.gripper_sleep = config.GRIPPER_SLEEP
-        self.gripper_open = config.gripper_open
-        self.gripper_close = config.gripper_close
-        self.topic_prefix = config.ARM
+        self.update_config(config)
         self.grip_status = 0
         self.curr_joint = []
         self.curr_end_pos = np.full(7, 0.0, dtype=np.float32)
@@ -29,15 +55,33 @@ class RobotRosInterface(Node):
         self.curr_gripper_pos = [0.0]
         self.wrist_img = {}
         self.cv_bridge = CvBridge()
-        self.rgb_cam_dict = config.CAMERAS
-        self.depth_cam_dict = config.DEPTH_CAMERAS
+        self.display_image = True
+
+        # self.classifier=config.cls_keys[0]
+        self.img_queue = queue.Queue(maxsize=1)
+        self.dis_images = {}
+        if self.display_image:
+            self.displayer = ImageDisplayer(self.img_queue, "visualizer")
+            self.displayer.start()
 
         self.init_pub_sub_node()
-        self.get_logger().info("Initialized Agilex")
+        self.get_logger().info("Initialized Robot Interface")
 
         # 创建一个线程来运行自定义的事件循环
         self.spin_thread = threading.Thread(target=self.spin)
         self.spin_thread.start()
+
+    def update_config(self, config):
+        self.config = config
+        self.gripper_sleep = config.GRIPPER_SLEEP
+        self.gripper_open = config.gripper_open
+        self.gripper_close = config.gripper_close
+        self.topic_prefix = config.ARM
+        self.rgb_cam_dict = config.CAMERAS
+        self.depth_cam_dict = config.DEPTH_CAMERAS
+
+    def reset_robot_force_config(self):
+        print(f"Not implemented for ros2")
 
     def init_pub_sub_node(self):
         self.get_logger().info("Init node")
@@ -45,37 +89,37 @@ class RobotRosInterface(Node):
             JointState,
             self.topic_prefix + "/joint_states",
             self.update_curr_joint,
-            10, 
+            qos_profile_sensor_data, 
         )
         self.end_pose_euler_sub = self.create_subscription(
             Pose,
             self.topic_prefix + "/end_pose_quat",
             self.update_curr_end_pos,
-            10,
+            qos_profile_sensor_data,
         )
         self.end_pose_vel_sub = self.create_subscription(
             Twist,
             self.topic_prefix + "/end_pose_vel",
             self.update_curr_end_vel,
-            10,
+            qos_profile_sensor_data,
         )
         self.end_force_sub = self.create_subscription(
             WrenchStamped,
             self.topic_prefix + "/end_force",
             self.update_curr_end_force,
-            10,
+            qos_profile_sensor_data,
         )
         self.gripper_state_sub = self.create_subscription(
             Float64,
             f"{self.topic_prefix}/gripper_angle",
             self.update_gripper_state,
-            10,
+            qos_profile_sensor_data,
         )
         self.gripper_grip_status = self.create_subscription(
             Int32,
             f"{self.topic_prefix}/gripper_grip_status",
             self.update_grip_status,
-            10,
+            qos_profile_sensor_data,
         )
         self.cameras_subscrib = {}
         for key, values in self.rgb_cam_dict.items():
@@ -112,7 +156,7 @@ class RobotRosInterface(Node):
 
     def update_curr_joint(self, joint_state):
         self.curr_joint = list(joint_state.position)
-        self.get_logger().info(f"joint state: {self.curr_joint}")
+        #self.get_logger().info(f"joint state: {self.curr_joint}")
 
     def update_curr_end_pos(self, pose_rot):
         end_pose = []
@@ -124,12 +168,12 @@ class RobotRosInterface(Node):
         end_pose.append(pose_rot.orientation.z)
         end_pose.append(pose_rot.orientation.w)
         self.curr_end_pos = np.array(end_pose)
-        self.get_logger().info(f"end pose: {self.curr_end_pos}")
+        # self.get_logger().info(f"end pose: {self.curr_end_pos}")
 
     def update_curr_end_vel(self, tcp_vel):
         self.curr_vel[:3] = tcp_vel.linear.x, tcp_vel.linear.y, tcp_vel.linear.z
         self.curr_vel[3:] = tcp_vel.angular.x, tcp_vel.angular.y, tcp_vel.angular.z
-        self.get_logger().info(f"end vel: {self.curr_vel}")
+        #self.get_logger().info(f"end vel: {self.curr_vel}")
 
     def update_curr_end_force(self, tcp_force):
         self.curr_force = [
@@ -140,7 +184,7 @@ class RobotRosInterface(Node):
             tcp_force.wrench.torque.y,
             tcp_force.wrench.torque.z,
         ]
-        self.get_logger().info(f"end force: {self.curr_force}")
+        #self.get_logger().info(f"end force: {self.curr_force}")
 
     def update_gripper_state(self, gripper_state):
         factor = 0.01
@@ -148,11 +192,10 @@ class RobotRosInterface(Node):
         self.curr_gripper_pos = [
             np.clip((gripper_state.data - self.gripper_close) / range, 0.0, 1.0)
         ]
-        self.get_logger().info(f"gripper state: {self.curr_gripper_pos}")
+        #self.get_logger().info(f"gripper state: {self.curr_gripper_pos}")
 
     def update_grip_status(self, status):
         self.grip_status = status.data
-        self.get_logger().info(f"grip status: {self.grip_status}")
 
     def img_callback(self, image, key):
         cv_image = self.cv_bridge.imgmsg_to_cv2(image, desired_encoding="bgr8")
@@ -163,6 +206,10 @@ class RobotRosInterface(Node):
         )
         resized = cv2.resize(cropped_rgb, (128, 128))
         self.wrist_img[key] = resized
+        if key == "wrist" and "cls" in self.config.IMAGE_CROP:
+            cls_crop = self.config.IMAGE_CROP["cls"](cv_image)
+            cls_resized = cv2.resize(cls_crop, (128, 128))
+            self.wrist_img["cls"] = cls_resized  
         #self.get_logger().info(f"received image {key}")
 
     def depth_img_callback(self, image, key):
@@ -243,6 +290,19 @@ class RobotRosInterface(Node):
             "tcp_torque": self.curr_force[3:],
             "grip_status": self.grip_status,
         }
+        if self.display_image:
+            display_key = ['wrist', 'wrist2','cls']
+            dis_images = {}
+            for key in display_key:
+                if key in self.wrist_img.keys():
+                    dis_images[key] = self.wrist_img[key]
+            if not self.img_queue.empty():
+                try:
+                    self.img_queue.get_nowait()
+                except queue.Empty:
+                    pass
+            self.img_queue.put(dis_images)
+
         return copy.deepcopy(dict(images=self.wrist_img, state=state_observation))
 
 

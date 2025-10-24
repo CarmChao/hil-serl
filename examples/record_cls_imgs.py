@@ -7,7 +7,9 @@ import cv2
 from absl import app, flags
 from pynput import keyboard
 from experiments.mappings import CONFIG_MAPPING
-
+from ros_robot_env.ros2_robot_interface import RobotRosInterface
+import rclpy
+import time
 FLAGS = flags.FLAGS
 flags.DEFINE_string("exp_name", None, "Name of experiment corresponding to folder.")
 flags.DEFINE_integer(
@@ -19,8 +21,8 @@ failed_key = False
 quit = False
 
 # 定义保存路径
-SUCCESS_DIR = "/home/amigo/jiaqi/yolov/dataset2/success"
-FAIL_DIR = "/home/amigo/jiaqi/yolov/dataset2/fail"
+SUCCESS_DIR = "/home/amigos/jiaqi/yolov/dataset/success"
+FAIL_DIR = "/home/amigos/jiaqi/yolov/dataset/fail"
 
 def create_directories():
     """创建保存图像的目录"""
@@ -29,7 +31,7 @@ def create_directories():
 
 def save_image_from_transition(obs, save_dir, image_type, index):
     """从transition中提取并保存图像"""
-    image_array = obs["side"][0]      
+    image_array = obs     
     if image_array.dtype != np.uint8:
         image_array = image_array.astype(np.uint8)
             
@@ -79,6 +81,11 @@ def main(_):
     assert FLAGS.exp_name in CONFIG_MAPPING, "Experiment folder not found."
     config = CONFIG_MAPPING[FLAGS.exp_name]()
     env = config.get_environment(fake_env=False, save_video=False, classifier=False, sample=True)
+    rclpy.init()
+    robot = RobotRosInterface(env.config)
+    env.set_robot(robot)
+    while np.sum(env.robot.curr_end_pos[:3]) == 0:
+        time.sleep(0.1)
     obs, _ = env.reset()
     print("finished reset reset")
     
@@ -95,16 +102,16 @@ def main(_):
         if "intervene_action" in info:
             actions = info["intervene_action"]
         
-        obs = next_obs
+        cls_img=env.robot.wrist_img['cls']
         
         if success_key:
-            save_image_from_transition(obs, SUCCESS_DIR, "success", success_count)
+            save_image_from_transition(cls_img, SUCCESS_DIR, "success", success_count)
             success_count += 1
             pbar.update(1)
             success_key = False
             
         elif failed_key:
-            save_image_from_transition(obs, FAIL_DIR, "fail", failure_count)
+            save_image_from_transition(cls_img, FAIL_DIR, "fail", failure_count)
             failure_count += 1
             print("add negative")
         if quit:

@@ -25,15 +25,15 @@ USE_JITTER_PENALTY = True
 
 class RightEnvConfig(DefaultEnvConfig):
     TASK = "plugusb"
-    ARM = "dobot"
+    ARM = "marvin"
     CAMERAS = {
-        "wrist": "/1/camera/color/image_raw", # "/camera_r/color/image_raw",
-        "wrist2": "/2/camera/color/image_raw", # "/camera_l/color/image_raw",
-        "side": "/wrist/color/image_raw",
+        "wrist": "/service1/camera/color/image_raw",
+        "wrist2": "/service2/camera/color/image_raw",
+        #"side": "/wrist/color/image_raw",
     }
     DEPTH_CAMERAS = {
-        "wrist_depth": "/1/camera/aligned_depth_to_color/image_raw", # "/camera_r/depth/image_rect_raw",
-        "wrist2_depth": "/2/camera/aligned_depth_to_color/image_raw", # "/camera_l/depth/image_rect_raw",
+        "wrist_depth": "/service1/camera/aligned_depth_to_color/image_raw",
+        "wrist2_depth": "/service2/camera/aligned_depth_to_color/image_raw",
         # "side_depth": "/camera_s/depth/image_rect_raw",
     }
     IMAGE_CROP = {
@@ -49,16 +49,16 @@ class RightEnvConfig(DefaultEnvConfig):
     # CLS_CAMERAS = {
     #     "wrist2cls": "/2/camera/color/image_raw", 
     # }
-    RESET_POSE = np.array([0.680, 0.222, 0.258, -np.pi, 0.0, 0.5*np.pi])
-    ABS_POSE_LIMIT_LOW = np.array([0.60, 0.18, 0.180, np.pi-0.05, -0.02, 0.5*np.pi-0.1])
-    ABS_POSE_LIMIT_HIGH = np.array([0.74, 0.27, 0.288, np.pi, 0.04, 0.5*np.pi+0.1])
+    RESET_POSE = np.array([0.48, -0.13, 0.24, 1.7, 1.47, 1.67])
+    ABS_POSE_LIMIT_LOW = np.array([0.42, -0.20, 0.15, 1.4, 1.17, 1.37])
+    ABS_POSE_LIMIT_HIGH = np.array([0.58, -0.08, 0.37, 2.0, 1.77, 1.97])
     gripper_open = 450
     gripper_close = 80
 
     RANDOM_RESET = True
     RANDOM_XY_RANGE = 0.02
-    RANDOM_RZ_RANGE = 0.02
-    ACTION_SCALE = (0.01, 0.05, 1)
+    RANDOM_RY_RANGE = 0.02
+    ACTION_SCALE = (0.02, 0.1, 1)
     DISPLAY_IMAGE = True
     MAX_EPISODE_LENGTH = 150
 
@@ -148,12 +148,12 @@ class TrainConfig(DefaultTrainingConfig):
         env = Quat2EulerWrapper(env)
         env = SERLObsWrapper(env, proprio_keys=self.proprio_keys)
         env = ChunkingWrapper(env, obs_horizon=1, act_exec_horizon=None)
-        if classifier and self.classifier_keys is not None:
-            env = MultiCameraBinaryRewardClassifierWrapper(
-                env=env,
-                model_path="/home/amigo/jiaqi/yolov/runs/classify/train4/weights/best.pt",
-                target_hz=5
-            )
+        #if classifier and self.classifier_keys is not None:
+        #    env = MultiCameraBinaryRewardClassifierWrapper(
+        #        env=env,
+        #        model_path="/home/amigo/jiaqi/yolov/runs/classify/train4/weights/best.pt",
+        #        target_hz=5
+        #    )
         if not fake_env:
             env = ExpertIntervWrapper(env)
         if not sample:
