@@ -11,8 +11,9 @@ import cv2
 import copy
 import threading
 import time
-from functools import partial 
+from functools import partial
 import queue
+
 
 class ImageDisplayer(threading.Thread):
     def __init__(self, queue, name):
@@ -41,6 +42,7 @@ class ImageDisplayer(threading.Thread):
 
 
 ##############################################################################
+
 
 class RobotRosInterface(Node):
     def __init__(self, config):
@@ -89,7 +91,7 @@ class RobotRosInterface(Node):
             JointState,
             self.topic_prefix + "/joint_states",
             self.update_curr_joint,
-            qos_profile_sensor_data, 
+            qos_profile_sensor_data,
         )
         self.end_pose_euler_sub = self.create_subscription(
             Pose,
@@ -139,7 +141,7 @@ class RobotRosInterface(Node):
                 10,
             )
         self.end_pose_pub = self.create_publisher(
-            Pose, self.topic_prefix + "/control_pose", 10 
+            Pose, self.topic_prefix + "/control_pose", 10
         )
         self.gripper_pub = self.create_publisher(
             Float64, f"{self.topic_prefix}/control_gripper", 10
@@ -156,7 +158,7 @@ class RobotRosInterface(Node):
 
     def update_curr_joint(self, joint_state):
         self.curr_joint = list(joint_state.position)
-        #self.get_logger().info(f"joint state: {self.curr_joint}")
+        # self.get_logger().info(f"joint state: {self.curr_joint}")
 
     def update_curr_end_pos(self, pose_rot):
         end_pose = []
@@ -173,7 +175,7 @@ class RobotRosInterface(Node):
     def update_curr_end_vel(self, tcp_vel):
         self.curr_vel[:3] = tcp_vel.linear.x, tcp_vel.linear.y, tcp_vel.linear.z
         self.curr_vel[3:] = tcp_vel.angular.x, tcp_vel.angular.y, tcp_vel.angular.z
-        #self.get_logger().info(f"end vel: {self.curr_vel}")
+        # self.get_logger().info(f"end vel: {self.curr_vel}")
 
     def update_curr_end_force(self, tcp_force):
         self.curr_force = [
@@ -184,7 +186,7 @@ class RobotRosInterface(Node):
             tcp_force.wrench.torque.y,
             tcp_force.wrench.torque.z,
         ]
-        #self.get_logger().info(f"end force: {self.curr_force}")
+        # self.get_logger().info(f"end force: {self.curr_force}")
 
     def update_gripper_state(self, gripper_state):
         factor = 0.01
@@ -192,7 +194,7 @@ class RobotRosInterface(Node):
         self.curr_gripper_pos = [
             np.clip((gripper_state.data - self.gripper_close) / range, 0.0, 1.0)
         ]
-        #self.get_logger().info(f"gripper state: {self.curr_gripper_pos}")
+        # self.get_logger().info(f"gripper state: {self.curr_gripper_pos}")
 
     def update_grip_status(self, status):
         self.grip_status = status.data
@@ -209,8 +211,8 @@ class RobotRosInterface(Node):
         if key == "wrist" and "cls" in self.config.IMAGE_CROP:
             cls_crop = self.config.IMAGE_CROP["cls"](cv_image)
             cls_resized = cv2.resize(cls_crop, (128, 128))
-            self.wrist_img["cls"] = cls_resized  
-        #self.get_logger().info(f"received image {key}")
+            self.wrist_img["cls"] = cls_resized
+        # self.get_logger().info(f"received image {key}")
 
     def depth_img_callback(self, image, key):
         cv_image = self.cv_bridge.imgmsg_to_cv2(image, desired_encoding="passthrough")
@@ -223,7 +225,7 @@ class RobotRosInterface(Node):
         scaled_depth = cv2.convertScaleAbs(resized, alpha=0.03)  # alpha控制对比度
         pseudo_rgb = cv2.applyColorMap(scaled_depth, cv2.COLORMAP_JET)
         self.wrist_img[key] = pseudo_rgb
-        #self.get_logger().info(f"received depth image {key}")
+        # self.get_logger().info(f"received depth image {key}")
 
     def send_pos_command(self, pos: np.ndarray):
         """Internal function to send position command to the robot."""
@@ -238,10 +240,38 @@ class RobotRosInterface(Node):
         ) = pos[3:]
         self.end_pose_pub.publish(pose)
 
+    def send_joint_command(self, joint_pos):
+        msg = JointState()
+
+        # 设置时间戳
+        msg.header.stamp = self.get_clock().now().to_msg()
+        # 设置坐标系ID（根据URDF定义，有时可为空）
+        msg.header.frame_id = ""
+
+        # 指定要控制的关节名称（必须与URDF文件中定义的名称完全一致）
+        msg.name = [
+            "joint_1",
+            "joint_2",
+            "joint_3",
+            "joint_4",
+            "joint_5",
+            "joint_6",
+            "joint_7",
+        ]
+
+        # 设置关节的位置（弧度）、速度（弧度/秒）和力矩（牛顿·米）
+        # 数组顺序与msg.name中的关节顺序一一对应
+        msg.position = joint_pos  # 位置值
+        msg.velocity = [0.0, 0.1, 0.0]  # 速度值
+        msg.effort = []  # 力矩值（可选）
+
+        # 发布消息
+        self.joint_pub.publish(msg)
+
     def send_joint_command(self, joint: np.ndarray):
         joint_state_msg = JointState()
-        joint_state_msg.header = Header()
-        joint_state_msg.header.stamp = self.get_clock().now().to_msg()
+        # joint_state_msg.header = Header()
+        # joint_state_msg.header.stamp = self.get_clock().now().to_msg()
         joint_state_msg.name = [
             "joint0",
             "joint1",
@@ -258,7 +288,7 @@ class RobotRosInterface(Node):
         msg = Float64()
         if mode == "binary":
             if (
-                (pos <= -0.5)
+                pos <= -0.5
                 # and (self.curr_gripper_pos[0] > 0.85)
                 # and (time.time() - self.last_gripper_act > self.gripper_sleep)
             ):  # close gripper
@@ -267,8 +297,7 @@ class RobotRosInterface(Node):
                 self.gripper_pub.publish(msg)
                 self.last_gripper_act = time.time()
             elif (
-                pos
-                >= 0.5
+                pos >= 0.5
                 # and (self.curr_gripper_pos[0] < 0.85)
             ):  # open gripper
                 msg.data = float(self.gripper_open)
@@ -291,7 +320,7 @@ class RobotRosInterface(Node):
             "grip_status": self.grip_status,
         }
         if self.display_image:
-            display_key = ['wrist', 'wrist2','cls']
+            display_key = ["wrist", "wrist2", "cls", "side"]
             dis_images = {}
             for key in display_key:
                 if key in self.wrist_img.keys():
@@ -321,6 +350,7 @@ def main():
     finally:
         robot_interface.destroy_node()  # 销毁节点
         rclpy.shutdown()  # 关闭 ROS 2
+
 
 if __name__ == "__main__":
     main()

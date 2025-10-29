@@ -14,7 +14,7 @@ from serl_launcher.networks.reward_classifier import load_classifier_func
 from experiments.config import DefaultTrainingConfig
 from ros_robot_env.robot_env import DefaultEnvConfig
 from ros_robot_env.robot_env import RobotRosEnv
-from experiments.plugcable.wrapper import (
+from experiments.wrapper import (
     GripperPenaltyWrapper,
     ExpertIntervWrapper,
     TimePenaltyWrapper,
@@ -59,9 +59,9 @@ class RightEnvConfig(DefaultEnvConfig):
     # CLS_CAMERAS = {
     #     "wrist2cls": "/2/camera/color/image_raw",
     # }
-    RESET_POSE = np.array([0.34, -0.15, 0.49, 0.00, 0, 0.5 * np.pi])
-    ABS_POSE_LIMIT_LOW = np.array([0.30, -0.2, 0.44, -0.1, -0.2, 0.5 * np.pi - 0.2])
-    ABS_POSE_LIMIT_HIGH = np.array([0.40, -0.10, 0.55, 0.1, 0.2, 0.5 * np.pi + 0.2])
+    RESET_POSE = np.array([0.375, -0.143, 0.435, 0.00, 0, 0.5 * np.pi])
+    ABS_POSE_LIMIT_LOW = np.array([0.30, -0.2, 0.37, -0.1, -0.2, 0.5 * np.pi - 0.2])
+    ABS_POSE_LIMIT_HIGH = np.array([0.42, -0.10, 0.50, 0.1, 0.2, 0.5 * np.pi + 0.2])
     gripper_open = 50
     gripper_close = 0
 

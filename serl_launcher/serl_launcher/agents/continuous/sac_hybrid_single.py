@@ -209,7 +209,7 @@ class SACAgentHybridSingleArm(flax.struct.PyTreeNode):
 
         target_q = (
             batch["rewards"]
-            + self.config["discount"] * batch["masks"] * target_next_min_q+ batch["acc_penalty"]
+            + self.config["discount"] * batch["masks"] * target_next_min_q
         )
         chex.assert_shape(target_q, (batch_size,))
 

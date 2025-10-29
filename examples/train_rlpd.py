@@ -146,7 +146,7 @@ def actor(agent, data_store, intvn_data_store, env, sampling_rng):
                     time.sleep(0.5)
                 sampling_rng, key = jax.random.split(sampling_rng)
                 actions, _ = agent.sample_actions(
-                    observations=jax.device_put(obs), argmax=True, seed=key
+                    observations=jax.device_put(obs), argmax=False, seed=key
                 )
                 actions = np.asarray(jax.device_get(actions))
 

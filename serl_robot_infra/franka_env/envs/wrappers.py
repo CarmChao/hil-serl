@@ -272,18 +272,18 @@ class SpacemouseIntervention(gym.ActionWrapper):
         e_action, buttons = self.expert.get_action()
         self.left, self.right = tuple(buttons)
         intervened = False
-        Tr = np.zeros((4, 4))  # 初始化 4x4 零矩阵
-        np.fill_diagonal(Tr, 1)  # 填单位阵
-        tool_rel = [0.0, 0.13885, 0.1585]
-        quat = self.robot.curr_end_pos[3:]
-        R_we = R.from_quat(quat).as_matrix()
-        w_rel = R_we @ tool_rel
-        Tr[0:3, 3] = w_rel
-        adj_tool2ef = self.adj_tool2ef(Tr)
+        # Tr = np.zeros((4, 4))  # 初始化 4x4 零矩阵
+        # np.fill_diagonal(Tr, 1)  # 填单位阵
+        # tool_rel = [0.0, 0.13885, 0.1585]
+        # quat = self.robot.curr_end_pos[3:]
+        # R_we = R.from_quat(quat).as_matrix()
+        # w_rel = R_we @ tool_rel
+        # Tr[0:3, 3] = w_rel
+        # adj_tool2ef = self.adj_tool2ef(Tr)
         xyz_delta = np.array([e_action[0], e_action[2], -e_action[1]])
         euler = np.array([e_action[3], e_action[5], -e_action[4]])
         e_action = np.concatenate([xyz_delta, euler])
-        e_action = adj_tool2ef @ e_action
+        # e_action = adj_tool2ef @ e_action
         if np.linalg.norm(e_action) > 0.001 or (self.left or self.right):
             intervened = True
         if self.gripper_enabled:

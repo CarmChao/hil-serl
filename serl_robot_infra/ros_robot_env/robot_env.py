@@ -156,29 +156,21 @@ class RobotRosEnv(gym.Env):
         )
 
         euler = R.from_quat(pose[3:]).as_euler("xzy")
-        sign = np.sign(euler[0])
-        euler[0] = sign * (
-            np.clip(
-                np.abs(euler[0]),
-                self.rpy_bounding_box.low[0],
-                self.rpy_bounding_box.high[0],
-            )
+        euler[0] = np.clip(
+            euler[0],
+            self.rpy_bounding_box.low[0],
+            self.rpy_bounding_box.high[0],
         )
-        sign1 = np.sign(euler[1])
-        euler[1] = sign1 * (
-            np.clip(
-                np.abs(euler[1]),
-                self.rpy_bounding_box.low[1],
-                self.rpy_bounding_box.high[1],
-            )
+
+        euler[1] = np.clip(
+            euler[1],
+            self.rpy_bounding_box.low[1],
+            self.rpy_bounding_box.high[1],
         )
-        sign2 = np.sign(euler[2])
-        euler[2] = sign2 * (
-            np.clip(
-                np.abs(euler[2]),
-                self.rpy_bounding_box.low[2],
-                self.rpy_bounding_box.high[2],
-            )
+        euler[2] = np.clip(
+            euler[2],
+            self.rpy_bounding_box.low[2],
+            self.rpy_bounding_box.high[2],
         )
         pose[3:] = R.from_euler("xzy", euler).as_quat()
 
@@ -189,6 +181,7 @@ class RobotRosEnv(gym.Env):
         start_time = time.time()
         action = np.clip(action, self.action_space.low, self.action_space.high)
         self.nextpos = self.robot.curr_end_pos.copy()
+        old_pos = self.nextpos.copy()
         try:
             action = np.clip(action, -1.0, 1.0)
             xyz_delta = action[:3]
@@ -199,19 +192,21 @@ class RobotRosEnv(gym.Env):
             # ).as_quat()
             rotvec = action[3:6] * self.action_scale[1]  # 旋转向量
             rot_delta = R.from_rotvec(rotvec)  # 旋转增量
+            print(f"nextpos before delta {self.nextpos}")
             new_rot = rot_delta * R.from_quat(self.nextpos[3:])  # 更新旋转部分
             self.nextpos[3:] = new_rot.as_quat()
             gripper_action = action[6] * self.action_scale[2]
-            # print(f"pos before clip: {self.nextpos}")
+            print(f"pos before clip: {self.nextpos}")
             if self.control_arm:
                 self.robot.send_gripper_command(gripper_action)
                 cliped_pos = self.clip_safety_box(self.nextpos)
+                print(f"cliped quat: {cliped_pos[3:]}")
+                # cliped_pos[3:] = [0.035341, 0.70622, -0.035341, 0.70622]
                 self.robot.send_pos_command(cliped_pos)
                 self.curr_path_length += 1
         except Exception as e:
             print(f"calculate action error {action}, exception {e}")
         dt = time.time() - start_time
-
         time.sleep(max(0, (1.0 / self.hz) - dt - 0.005))
         ob = self._get_obs()
         reward = self.compute_reward(ob)
@@ -371,7 +366,7 @@ class RobotRosEnv(gym.Env):
                 # 第三步：完整调整到reset姿态
                 reset_pose,
             ]
-        if self.config.TASK == "plugcable":
+        elif self.config.TASK == "plugcable":
             target_roll = self._RESET_POSE[3]
             target_pitch = self._RESET_POSE[4]
             back_pose = calculate_offset_toolcoordinate(current_pose, y_offset=0.02)
@@ -381,10 +376,25 @@ class RobotRosEnv(gym.Env):
                 # 第三步：完整调整到reset姿态
                 reset_pose,
             ]
+        else:
+            back_pose = current_pose.copy()
+            back_pose[1] = back_pose[1] + 0.02
+            back_pose[0] = back_pose[0] - 0.01
+            waypoints = [
+                current_pose,
+                back_pose,
+                # 第三步：完整调整到reset姿态
+                reset_pose,
+            ]
         print(f"reset to pose {reset_pose}")
         timeout = self.cal_timeout(current_pose, reset_pose)
         self.interpolate_move(waypoints, timeout=timeout)
         time.sleep(0.5)
+        adjust_joint = True
+        if adjust_joint:
+            self.robot.send_joint_command(self.config.RESET_JOINT)
+            print("joint reset")
+            time.sleep(1.0)
 
     def reset(self, joint_reset=False, **kwargs):
         self.last_gripper_act = time.time()

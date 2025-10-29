@@ -302,7 +302,7 @@ def make_batch_augmentation_func(
                     apply_prob=blur_apply_prob
                 ))(img, jax.random.split(blur_rng, img.shape[0]))
             
-            if 'solarize' in current_augmentations and not is_depth:
+            if 'nsolarize' in current_augmentations and not is_depth:
                 img = jax.vmap(lambda x, r: solarize(
                     x, r,
                     threshold=solarize_threshold,
