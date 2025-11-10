@@ -25,7 +25,8 @@ from std_msgs.msg import Header
 from colorama import Fore, Style
 from franka_env.utils.rotations import euler_2_quat, quat_2_euler
 
-from dobot_controller.srv import ConfigForce
+from marvin_robot.srv import ConfigForceMode
+from marvin_robot.srv import ConfigForceModeRequest
 
 
 class ImageDisplayer(threading.Thread):
@@ -107,6 +108,11 @@ class RobotRosInterface:
         self.cv_bridge = CvBridge()
         self.display_image = True
 
+        # Left arm
+        self.curr_left_joint = []
+        self.curr_left_end_pos = np.full(7, 0.0, dtype=np.float32)
+        self.curr_left_end_pos[6] = 1.0
+
         # self.classifier=config.cls_keys[0]
         self.img_queue = queue.Queue(maxsize=1)
         self.dis_images = {}
@@ -130,41 +136,92 @@ class RobotRosInterface:
     def curr_ep(self):
         return self.curr_end_pos
 
-    def reset_robot_force_config(self):
+    def set_position_mode(self, arm='B'):
+        mode = 1
+        drage_type = 0
+        cart_k = [400, 1000, 400, 20, 20, 20, 10]
+        cart_d = [0.7, 0.7, 0.7, 0.6, 0.6, 0.6, 1]
+        gripper_force = 0.5
+        res = self.send_config_request(arm, mode, cart_k, cart_d, gripper_force)
+
+    def set_impendence_mode(self, cart_k, cart_d, arm='B'):
+        mode = 3
+        drage_type = 0
+        gripper_force = 0.5
+        res = self.send_config_request(arm, mode, cart_k, cart_d, gripper_force)
+
+    def set_force_mode(self, arm):
+        mode = 2
+        drage_type = 0
+        gripper_force = 0.5
+        cart_k = [1500, 800, 600, 55, 70, 55, 20]
+        cart_d = [0.6, 0.6, 0.6, 0.6, 0.6, 0.6, 1]
+        res = self.send_config_request(arm, mode, cart_k, cart_d, gripper_force)
+
+    def send_config_request(self, arm, mode, cart_k, cart_d, gripper_force, drag_type=0):
+        """
+        发送力控配置请求
+        """
         try:
-            fc_mode = [1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0]
-            fc_mass = [500, 500, 500, 20, 10, 20]
-            fc_damping = [600, 600, 600, 100, 100, 100]
-            fc_stiffness = [400, 600, 400, 1, 1, 1]
-            fc_speed = [200, 200, 200, 3, 3, 3]
-            gripper_force = 50
-            if hasattr(self.config, 'FORCE_PARAM'):
-                fc_mode = self.config.FORCE_PARAM['fc_mode']
-                fc_mass = self.config.FORCE_PARAM['fc_mass']
-                fc_damping = self.config.FORCE_PARAM['fc_damping']
-                fc_stiffness = self.config.FORCE_PARAM['fc_stiffness']
-                fc_speed = self.config.FORCE_PARAM['fc_speed']
-                gripper_force = self.config.FORCE_PARAM['gripper_force']
-            config_force = rospy.ServiceProxy('/set_force_param', ConfigForce)
-            resp = config_force(fc_mode=fc_mode, fc_mass=fc_mass, fc_damping=fc_damping, fc_stiffness=fc_stiffness, fc_speed=fc_speed, gripper_force=gripper_force)
-            print("Service call:", resp.res)
+            # 创建请求对象
+            request = ConfigForceModeRequest()
+            request.arm = arm
+            request.mode = mode
+            request.cart_k = cart_k
+            request.cart_d = cart_d
+            request.gripper_force = gripper_force
+            request.drag_type = drag_type
+
+            rospy.loginfo("发送力控配置请求...")
+
+            # 调用服务
+            response = self.config_force_mode(request)
+
+            return response.res
+
         except rospy.ServiceException as e:
-            print("Service call failed:", e)
+            rospy.logerr("服务调用失败: %s", e)
+            return False
+
+
+    def reset_robot_force_config(self):
+        return
+        #try:
+        #    fc_mode = [1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+        #    fc_mass = [500, 500, 500, 20, 10, 20]
+        #    fc_damping = [600, 600, 600, 100, 100, 100]
+        #    fc_stiffness = [400, 600, 400, 1, 1, 1]
+        #    fc_speed = [200, 200, 200, 3, 3, 3]
+        #    gripper_force = 50
+        #    if hasattr(self.config, 'FORCE_PARAM'):
+        #        fc_mode = self.config.FORCE_PARAM['fc_mode']
+        #        fc_mass = self.config.FORCE_PARAM['fc_mass']
+        #        fc_damping = self.config.FORCE_PARAM['fc_damping']
+        #        fc_stiffness = self.config.FORCE_PARAM['fc_stiffness']
+        #        fc_speed = self.config.FORCE_PARAM['fc_speed']
+        #        gripper_force = self.config.FORCE_PARAM['gripper_force']
+        #    config_force = rospy.ServiceProxy('/set_force_param', ConfigForce)
+        #    resp = config_force(fc_mode=fc_mode, fc_mass=fc_mass, fc_damping=fc_damping, fc_stiffness=fc_stiffness, fc_speed=fc_speed, gripper_force=gripper_force)
+        #    print("Service call:", resp.res)
+        #except rospy.ServiceException as e:
+        #    print("Service call failed:", e)
+
     def set_force_config(self):
         return
-        try:
-            fc_mode = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
-            fc_mass = [500, 500, 500, 20, 10, 20]
-            fc_damping = [600, 600, 600, 100, 100, 100]
-            fc_stiffness = [400, 600, 400, 1, 1, 1]
-            fc_speed = [200, 200, 200, 3, 3, 3]
-            gripper_force = 50
-            config_force = rospy.ServiceProxy('/set_force_param', ConfigForce)
-            resp = config_force(fc_mode=fc_mode, fc_mass=fc_mass, fc_damping=fc_damping, fc_stiffness=fc_stiffness, fc_speed=fc_speed, gripper_force=gripper_force)
-            print("Service call:", resp.res)
-        except rospy.ServiceException as e:
-            print("Service call failed:", e)
-        time.sleep(2)
+        #return
+        #try:
+        #    fc_mode = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+        #    fc_mass = [500, 500, 500, 20, 10, 20]
+        #    fc_damping = [600, 600, 600, 100, 100, 100]
+        #    fc_stiffness = [400, 600, 400, 1, 1, 1]
+        #    fc_speed = [200, 200, 200, 3, 3, 3]
+        #    gripper_force = 50
+        #    config_force = rospy.ServiceProxy('/set_force_param', ConfigForce)
+        #    resp = config_force(fc_mode=fc_mode, fc_mass=fc_mass, fc_damping=fc_damping, fc_stiffness=fc_stiffness, fc_speed=fc_speed, gripper_force=gripper_force)
+        #    print("Service call:", resp.res)
+        #except rospy.ServiceException as e:
+        #    print("Service call failed:", e)
+        #time.sleep(2)
 
     def init_pub_sub_node(self):
         print("Init node")
@@ -173,7 +230,7 @@ class RobotRosInterface:
         else:
             rospy.init_node(f"hilserl_robot_interface", anonymous=True)
         self.joint_sub = rospy.Subscriber(
-            self.topic_prefix + "/joint_states", JointState, self.update_curr_joint
+            self.topic_prefix + "/joint_state", JointState, self.update_curr_joint
         )
         self.end_pose_euler_sub = rospy.Subscriber(
             self.topic_prefix + "/end_pose_quat", Pose, self.update_curr_end_pos
@@ -220,8 +277,35 @@ class RobotRosInterface:
         self.joint_pub = rospy.Publisher(
             self.topic_prefix + "/control_joint", JointState, queue_size=1
         )
+        
+        #Left arm hack name
+        self.left_end_pose_euler_sub = rospy.Subscriber(
+            "marvin_A" + "/end_pose_quat", Pose, self.update_curr_left_end_pos
+        )
+        self.left_joint_sub = rospy.Subscriber(
+            "marvin_A" + "/joint_state", JointState, self.update_curr_left_joint
+        )
+        self.left_joint_pub = rospy.Publisher(
+            "marvin_A" + "/control_joint", JointState, queue_size=1
+        )
+        self.left_end_pose_pub = rospy.Publisher(
+            "marvin_A" + "/control_pose", Pose, queue_size=1
+        )
+        self.left_gripper_pub = rospy.Publisher(
+            "marvin_A" + "/control_gripper", Float64, queue_size=1
+        )
         # Important for update first frame data
         time.sleep(0.5)
+
+
+        rospy.wait_for_service('set_arm_force_param')
+        try:
+            # 创建服务代理
+            self.config_force_mode = rospy.ServiceProxy('set_arm_force_param', ConfigForceMode)
+            rospy.loginfo("力控配置服务连接成功")
+        except rospy.ServiceException as e:
+            rospy.logerr("创建服务代理失败: %s", e)
+            sys.exit(1)
 
     def move_z(self, dz):
         target_pose = copy.deepcopy(self.curr_end_pos)
@@ -244,6 +328,21 @@ class RobotRosInterface:
         self.curr_end_pos = np.array(end_pose)
         # joint_angle = self.compute_ik(end_pose)
         # print(f"pos: {end_pose}\n")
+        
+    def update_curr_left_joint(self, joint_state):
+        self.curr_left_joint = list(joint_state.position)
+        # print(f"joint state: {self.curr_joint}")
+
+    def update_curr_left_end_pos(self, pose_rot):
+        end_pose = []
+        end_pose.append(pose_rot.position.x)
+        end_pose.append(pose_rot.position.y)
+        end_pose.append(pose_rot.position.z)
+        end_pose.append(pose_rot.orientation.x)
+        end_pose.append(pose_rot.orientation.y)
+        end_pose.append(pose_rot.orientation.z)
+        end_pose.append(pose_rot.orientation.w)
+        self.curr_left_end_pos = np.array(end_pose)
 
     def update_curr_end_vel(self, tcp_vel):
         self.curr_vel[:3] = tcp_vel.linear.x, tcp_vel.linear.y, tcp_vel.linear.z
@@ -317,7 +416,7 @@ class RobotRosInterface:
         ) = pos[3:]
         self.end_pose_pub.publish(pose)
 
-    def movel(self, pos: np.ndarray):
+    def movel(self, pos: np.ndarray, arm='B'):
         """Internal function to send position command to the robot."""
         pose = Pose()
         pose.position.x, pose.position.y, pose.position.z = pos[:3]
@@ -327,9 +426,13 @@ class RobotRosInterface:
             pose.orientation.z,
             pose.orientation.w,
         ) = pos[3:]
-        self.movel_end_pose_pub.publish(pose)
+        #self.movel_end_pose_pub.publish(pose)
+        if arm == 'B':
+            self.end_pose_pub.publish(pose)
+        if arm == 'A':
+            self.left_end_pose_pub.publish(pose)
 
-    def send_joint_command(self, joint: np.ndarray):
+    def send_joint_command(self, joint: np.ndarray, arm='B'):
         joint_state_msg = JointState()
         joint_state_msg.header = Header()
         joint_state_msg.header.stamp = rospy.Time.now()
@@ -342,9 +445,12 @@ class RobotRosInterface:
             "joint5",
         ]
         joint_state_msg.position = joint
-        self.joint_pub.publish(joint_state_msg)
+        if arm == 'B':
+            self.joint_pub.publish(joint_state_msg)
+        else:
+            self.left_joint_pub.publish(joint_state_msg)
 
-    def send_gripper_command(self, pos: float, mode="binary"):
+    def send_gripper_command(self, pos: float, arm='B', mode="binary"):
         """Internal function to send gripper command to the robot."""
         if mode == "binary":
             if (
@@ -353,14 +459,20 @@ class RobotRosInterface:
                 # and (time.time() - self.last_gripper_act > self.gripper_sleep)
             ):  # close gripper
                 # specified for nong fu shan quan bottole
-                self.gripper_pub.publish(self.gripper_close)
+                if arm == 'B':
+                    self.gripper_pub.publish(self.gripper_close)
+                else:
+                    self.left_gripper_pub.publish(self.gripper_close)
                 self.last_gripper_act = time.time()
             elif (
                 pos
                 >= 0.5
                 # and (self.curr_gripper_pos[0] < 0.85)
             ):  # open gripper
-                self.gripper_pub.publish(self.gripper_open)
+                if arm == 'B':
+                    self.gripper_pub.publish(self.gripper_open)
+                else:
+                    self.gripper_pub.publish(self.gripper_open)
                 self.last_gripper_act = time.time()
             else:
                 return

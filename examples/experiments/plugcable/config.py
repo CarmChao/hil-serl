@@ -35,40 +35,33 @@ USE_JITTER_PENALTY = True
 
 class RightEnvConfig(DefaultEnvConfig):
     TASK = "plugcable"
-    ARM = "marvin"
+    ARM = "marvin_B"
     CAMERAS = {
-        "wrist": "/service1/camera/color/image_raw",  # "/camera_r/color/image_raw",
-        "wrist2": "/service2/camera/color/image_raw",  # "/camera_l/color/image_raw",
+        "wrist": "/wrist1/color/image_raw",  # "/camera_r/color/image_raw",
+        "wrist2": "/wrist2/color/image_raw",  # "/camera_l/color/image_raw",
         # "side": "/wrist/color/image_raw",
     }
     DEPTH_CAMERAS = {
-        # "wrist_depth": "/service1/camera/aligned_depth_to_color/image_raw",  # "/camera_r/depth/image_rect_raw",
-        # "wrist2_depth": "/service2/camera/aligned_depth_to_color/image_raw",  # "/camera_l/depth/image_rect_raw",
-        # "side_depth": "/camera_s/depth/image_rect_raw",
     }
     IMAGE_CROP = {
-        # "side": lambda img: img[0:480, 120:600],
-        "wrist": lambda img: img[160:500, 270:670],
-        "wrist2": lambda img: img[160:500, 300:800],
-        "cls": lambda img: img[160:350, 300:650],
-        # "wrist_depth": lambda img: img[160:500, 270:670],
-        # "wrist2_depth": lambda img: img[160:500, 300:800],
-        # "wrist2_depth": lambda img: img[150:360, 360:670],
+        "wrist": lambda img: img[110:470, 550:940],
+        "wrist2": lambda img: img[180:590, 390:850],
+        "cls": lambda img: img[98:528, 486:969],
     }
     # cls_keys = ["wrist2"]
     # CLS_CAMERAS = {
     #     "wrist2cls": "/2/camera/color/image_raw",
     # }
-    RESET_POSE = np.array([0.375, -0.143, 0.435, 0.00, 0, 0.5 * np.pi])
-    ABS_POSE_LIMIT_LOW = np.array([0.30, -0.2, 0.37, -0.1, -0.2, 0.5 * np.pi - 0.2])
-    ABS_POSE_LIMIT_HIGH = np.array([0.42, -0.10, 0.50, 0.1, 0.2, 0.5 * np.pi + 0.2])
-    gripper_open = 50
+    RESET_POSE = np.array([0.450, -0.18, 0.11, 0.00, 0, 0.5 * np.pi])
+    ABS_POSE_LIMIT_LOW = np.array([0.42, -0.23, 0.08, -0.1, -0.02, 0.5 * np.pi - 0.2])
+    ABS_POSE_LIMIT_HIGH = np.array([0.48, -0.16, 0.15, 0.1, 0.02, 0.5 * np.pi + 0.2])
+    gripper_open = 0.4
     gripper_close = 0
 
     RANDOM_RESET = True
-    RANDOM_XZ_RANGE = 0.01
+    RANDOM_XZ_RANGE = 0.02
     RANDOM_RY_RANGE = 0.01
-    ACTION_SCALE = (0.015, 0.05, 1)
+    ACTION_SCALE = (0.02, 0.04, 1)
     DISPLAY_IMAGE = True
     MAX_EPISODE_LENGTH = 250
 
@@ -81,59 +74,17 @@ class RightEnvConfig(DefaultEnvConfig):
         "gripper_force": 50,
     }
     GRIPPER_SLEEP = 1.0
-    COMPLIANCE_PARAM = {
-        "translational_stiffness": 2000,
-        "translational_damping": 89,
-        "rotational_stiffness": 120,
-        "rotational_damping": 5,
-        "translational_Ki": 0,
-        "translational_clip_x": 0.0085,
-        "translational_clip_y": 0.005,
-        "translational_clip_z": 0.005,
-        "translational_clip_neg_x": 0.007,
-        "translational_clip_neg_y": 0.005,
-        "translational_clip_neg_z": 0.006,
-        "rotational_clip_x": 0.02,
-        "rotational_clip_y": 0.03,
-        "rotational_clip_z": 0.02,
-        "rotational_clip_neg_x": 0.02,
-        "rotational_clip_neg_y": 0.03,
-        "rotational_clip_neg_z": 0.02,
-        "rotational_Ki": 0,
-    }
-    PRECISION_PARAM = {
-        "translational_stiffness": 2000,
-        "translational_damping": 89,
-        "rotational_stiffness": 120,
-        "rotational_damping": 5,
-        "translational_Ki": 0,
-        "translational_clip_x": 0.02,
-        "translational_clip_y": 0.01,
-        "translational_clip_z": 0.01,
-        "translational_clip_neg_x": 0.02,
-        "translational_clip_neg_y": 0.01,
-        "translational_clip_neg_z": 0.01,
-        "rotational_clip_x": 0.04,
-        "rotational_clip_y": 0.04,
-        "rotational_clip_z": 0.04,
-        "rotational_clip_neg_x": 0.04,
-        "rotational_clip_neg_y": 0.04,
-        "rotational_clip_neg_z": 0.04,
-        "rotational_Ki": 0,
-    }
 
 
 class TrainConfig(DefaultTrainingConfig):
     RESET_POSE = np.array([0.61, -0.031, 0.245, -np.pi, 0.03, np.pi])
-    image_keys = ["wrist"]
-    classifier_keys = ["cls"]
+    image_keys = ["wrist", "wrist2"]
+    classifier_keys = ["cls", "wrist2"]
     proprio_keys = [
         "tcp_pose",
         "tcp_vel",
-        "gripper_pose",
         "tcp_force",
         "tcp_torque",
-        "grip_status",
     ]
     buffer_period = 1000
     checkpoint_period = 1000
@@ -159,10 +110,11 @@ class TrainConfig(DefaultTrainingConfig):
         env = Quat2EulerWrapper(env)
         env = SERLObsWrapper(env, proprio_keys=self.proprio_keys)
         env = ChunkingWrapper(env, obs_horizon=1, act_exec_horizon=None)
+        classifier = True 
         if classifier and self.classifier_keys is not None:
             env = MultiCameraBinaryRewardClassifierWrapper(
                 env=env,
-                model_path="/home/amigos/jiaqi/yolov/runs/classify/train2/weights/best.pt",
+                model_path="/home/amigos/ChaoW/yolov/runs/classify/train2/weights/best.pt",
                 target_hz=10,
             )
         if not fake_env:

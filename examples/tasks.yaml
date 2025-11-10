@@ -1,22 +1,28 @@
 # 实验配置列表
+initialize_joint: [92.234, 79.8686, -81.1696, -104.6225, -78.8386, -3.144, 16.146]
 tasks:
     - task_name: "plug_cable"
-      checkpoint_path: "/home/amigo/ChaoW/ws/hil-serl/examples/experiments/plugcable/ckpt_fouth_plug"
-      checkpoint_step: 43000
+      checkpoint_path: "/home/amigos/ChaoW/hil-serl/examples/experiments/plugcable/ckpt_plug"
+      checkpoint_step: 14000
       rule_based_move_config:
-          point_above_object: [0.445, -0.239, 0.23, 0.0, 1.0, 0.0, 0.0]
-          point_object: [0.4445, -0.2386, 0.19576, 0.0, 1.0, 0.0, 0.0]
-          point_above_target: [0.61, -0.031, 0.245, 0.0, 1.0, 0.0, 0.0]
-          unplug_offset: [0.0, 0.00, 0.03]
+          point_above_object: [0.4168989124785164, -0.1886866524399755, 0.18781807974034526, -5.8344158535851096e-05, 0.6613397734466537, -0.0180411953648293, 0.7498694659227672]
+          point_contact_object: [0.4168989124785164, -0.2186866524399755, 0.18781807974034526, -5.8344158535851096e-05, 0.6613397734466537, -0.0180411953648293, 0.7498694659227672] 
+          point_object: [0.4187342763951646, -0.23376513684031963, 0.1880929689887696, -0.016190362836084573, 0.6681239650035337, -0.026835758277721083, 0.7433895893923002]
+          point_above_target: [0.47154745180280666, -0.1744303599586201, 0.10880275176393056, 0.023507382787086157, 0.7083919441938258, -0.02597871253907725, 0.7049491916802267]
+          unplug_offset: [0.0, 0.03, 0.0]
 
-    - task_name: "plug_usb"
-      checkpoint_path: "/home/amigo/ChaoW/ws/hil-serl/examples/experiments/plugusb/ckpt_third_plug"
-      checkpoint_step: 6000
-      rule_based_move_config:
-         point_above_object: [0.435, -0.154, 0.255, 0.0, 1.0, 0.0, 0.0]
-         point_object: [0.438, -0.153, 0.1933, 0.0, 1.0, 0.0, 0.0]
-         point_above_target: [0.680, 0.222, 0.258, -0.7, -0.712, -0.004, 0.009]
-         unplug_offset: [0.0, 0.03, 0.0]
+          #right initialize joint: 92.234, 79.8686, -81.1696, -104.6225, -78.8386, -3.144, 16.146
+          #
+          #left press joint: 98.2078, 67.2602, -76.5252, -89.9984, -70.1346, 0.3265, 12.0063
+
+          #- task_name: "plug_usb"
+          #  checkpoint_path: "/home/amigo/ChaoW/ws/hil-serl/examples/experiments/plugusb/ckpt_third_plug"
+          #  checkpoint_step: 6000
+          #  rule_based_move_config:
+          #     point_above_object: [0.435, -0.154, 0.255, 0.0, 1.0, 0.0, 0.0]
+          #     point_object: [0.438, -0.153, 0.1933, 0.0, 1.0, 0.0, 0.0]
+          #     point_above_target: [0.680, 0.222, 0.258, -0.7, -0.712, -0.004, 0.009]
+          #     unplug_offset: [0.0, 0.03, 0.0]
     # - task_name: "small_model_test"
     #   checkpoint_path: "/data/checkpoints/mobilenet"
     #   checkpoint_step: 500

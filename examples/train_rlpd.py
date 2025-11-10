@@ -27,7 +27,7 @@ from serl_launcher.agents.continuous.sac_hybrid_single import SACAgentHybridSing
 from serl_launcher.agents.continuous.sac_hybrid_dual import SACAgentHybridDualArm
 from serl_launcher.utils.timer_utils import Timer
 from serl_launcher.utils.train_utils import concat_batches
-from ros_robot_env.ros2_robot_interface import RobotRosInterface
+from ros_robot_env.ros_robot_interface import RobotRosInterface
 from agentlace.trainer import TrainerServer, TrainerClient
 from agentlace.data.data_store import QueuedDataStore
 
@@ -122,6 +122,10 @@ def actor(agent, data_store, intvn_data_store, env, sampling_rng):
     """
     This is the actor loop, which runs when "--actor" is set to True.
     """
+    K=[1500, 800, 600, 55, 70, 55, 20]
+    D=[0.6, 0.6, 0.6, 0.6, 0.6, 0.6, 1]
+    env.robot.set_impendence_mode(K, D, arm='A')
+    env.robot.set_impendence_mode(K, D, arm='B')
     global gl_stop_state
     if FLAGS.eval_checkpoint_step:
         success_counter = 0
@@ -546,7 +550,7 @@ def handler(sig, frame):
 
 
 def main(_):
-    use_ros2 = True
+    use_ros2 = False
     if use_ros2:
         import rclpy
 

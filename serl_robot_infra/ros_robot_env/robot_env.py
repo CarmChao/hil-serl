@@ -20,7 +20,7 @@ from franka_env.utils.transformations import calculate_offset_toolcoordinate
 
 from scipy.spatial.transform import Rotation as R
 from scipy.interpolate import interp1d
-from ros_robot_env.ros2_robot_interface import RobotRosInterface
+from ros_robot_env.ros_robot_interface import RobotRosInterface
 
 
 class DefaultEnvConfig:
@@ -192,15 +192,15 @@ class RobotRosEnv(gym.Env):
             # ).as_quat()
             rotvec = action[3:6] * self.action_scale[1]  # 旋转向量
             rot_delta = R.from_rotvec(rotvec)  # 旋转增量
-            print(f"nextpos before delta {self.nextpos}")
+            #print(f"nextpos before delta {self.nextpos}")
             new_rot = rot_delta * R.from_quat(self.nextpos[3:])  # 更新旋转部分
             self.nextpos[3:] = new_rot.as_quat()
             gripper_action = action[6] * self.action_scale[2]
-            print(f"pos before clip: {self.nextpos}")
+            #print(f"pos before clip: {self.nextpos}")
             if self.control_arm:
                 self.robot.send_gripper_command(gripper_action)
                 cliped_pos = self.clip_safety_box(self.nextpos)
-                print(f"cliped quat: {cliped_pos[3:]}")
+                #print(f"cliped quat: {cliped_pos[3:]}")
                 # cliped_pos[3:] = [0.035341, 0.70622, -0.035341, 0.70622]
                 self.robot.send_pos_command(cliped_pos)
                 self.curr_path_length += 1
@@ -315,12 +315,19 @@ class RobotRosEnv(gym.Env):
         current_pose = self.robot.curr_end_pos.copy()
         reset_pose = self._RESET_POSE.copy()
         if self.randomreset:  # randomize reset position in xy plane
-            reset_pose[:2] += np.random.uniform(
-                -self.random_xz_range, self.random_xz_range, (2,)
+            rand_x = np.random.uniform(
+                -self.random_xz_range, self.random_xz_range, (1,)
             )
-            reset_pose[5] += np.random.uniform(
+            reset_pose[0] += rand_x
+            rand_z = np.random.uniform(
+                -self.random_xz_range, self.random_xz_range, (1,)
+            )
+            reset_pose[2] += rand_z
+            rand_yaw = np.random.uniform(
                 -self.random_ry_range, self.random_ry_range
             )
+            reset_pose[5] += rand_yaw
+            print(f"Random val: x: {rand_x}, z: {rand_z}, yaw: {rand_yaw}")
         quat = R.from_euler("xzy", reset_pose[3:]).as_quat()
         reset_pose = np.concatenate([reset_pose[:3], quat])
         reset_pose = self.clip_safety_box(reset_pose)  # 7维目标姿态
@@ -390,8 +397,7 @@ class RobotRosEnv(gym.Env):
         timeout = self.cal_timeout(current_pose, reset_pose)
         self.interpolate_move(waypoints, timeout=timeout)
         time.sleep(0.5)
-        adjust_joint = True
-        if adjust_joint:
+        if hasattr(self.config, 'RESET_JOINT'):
             self.robot.send_joint_command(self.config.RESET_JOINT)
             print("joint reset")
             time.sleep(1.0)

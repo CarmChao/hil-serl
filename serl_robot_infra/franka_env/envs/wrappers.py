@@ -57,12 +57,15 @@ class MultiCameraBinaryRewardClassifierWrapper(gym.Wrapper):
 
         # success, img = cv2.imencode('.jpg', image_array)
         # start_time1 = time.time()
-        results = self.model(self.robot.wrist_img["cls"], verbose=True)
+        cls_img=self.env.robot.wrist_img['wrist']
+        cls_img2=self.env.robot.wrist_img['wrist2']
+        combined_img = cv2.hconcat([cls_img, cls_img2])
+        results = self.model(combined_img, verbose=False)
         # tim=time.time()-start_time1
         # print("yolov11 cost",tim)
         predicted_label = results[0].names[results[0].probs.top1]  # 这才是字符串
 
-        if predicted_label == "success":
+        if predicted_label == "success" and results[0].probs.top1conf > 0.9:
             predrew = 1
         else:
             predrew = 0
@@ -310,7 +313,6 @@ class SpacemouseIntervention(gym.ActionWrapper):
             info["intervene_action"] = new_action
         info["left"] = self.left
         info["right"] = self.right
-        print(f"interved: {replaced}, step action: {new_action}")
         # if self.left:
         #    rew = 1
         return obs, rew, done, truncated, info

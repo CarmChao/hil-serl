@@ -18,6 +18,67 @@ from experiments.mappings import CONFIG_MAPPING
 from serl_launcher.agents.continuous.sac_hybrid_single import SACAgentHybridSingleArm
 from serl_launcher.utils.launcher import make_sac_pixel_agent_hybrid_single_arm
 from franka_env.utils.transformations import calculate_offset_toolcoordinate
+import rospy
+
+    #def interpolate_move(self, waypoints, move_reason="", max_diff=0.007, timeout=2.0,min_segment_time=0.1):
+    #        """
+    #        多关键点平滑插值运动（纯归一化时间轴 + 权重分配）
+    #        :param waypoints: 关键帧列表 [[x,y,z,qx,qy,qz,qw], ...]
+    #        :param timeout: 总运动时间 (秒)
+    #        """
+    #        print(f"move for reason: {move_reason}")
+    #        waypoints = np.array(waypoints)
+    #        waypoints = self.transto_same_hemisphere(waypoints)
+    #        if waypoints.shape[1] != 7:
+    #            raise ValueError("姿态必须是7维数组 [x,y,z,qx,qy,qz,qw]")
+    #        timeout = self.cal_timeout(waypoints[0],waypoints[-1])
+    #        # 1. 计算每段运动的平移距离和旋转角度
+    #        segment_distances = []
+    #        segment_angles = []
+    #        for i in range(len(waypoints) - 1):
+    #            # 平移距离 (米)
+    #            delta_pos = np.linalg.norm(waypoints[i+1, :3] - waypoints[i, :3])
+    #            segment_distances.append(delta_pos)
+
+    #            # 旋转角度 (弧度)
+    #            dot = np.dot(waypoints[i, 3:], waypoints[i+1, 3:])
+    #            dot = np.clip(dot, -1.0, 1.0)
+    #            theta = 2 * np.arccos(abs(dot))
+    #            segment_angles.append(theta)
+
+    #        # 2. 计算归一化的动态时间轴（基于position×10 + rotation×2）
+    #        segment_time = [
+    #            max((d * 15) + (a * 3), min_segment_time)
+    #            for d, a in zip(segment_distances, segment_angles)]
+    #        total_time= sum(segment_time)
+    #        # 生成归一化的时间轴 [0, ..., 1]
+    #        key_times = np.cumsum([0] + segment_time) / total_time
+    #        # 3. 位置插值 (动态时间轴 + 三次样条)
+    #        pos_interpolator = interp1d(
+    #            key_times,
+    #            waypoints[:, :3],
+    #            kind="linear",
+    #            axis=0
+    #        )
+    #        # 4. 姿态插值 (Slerp)
+    #        Rs = R.from_quat(waypoints[:, 3:])
+    #        slerp = Slerp(key_times, Rs)
+    #        # 5. 生成插值点并发送指令
+    #        steps = int(timeout*2)
+    #        t_eval = np.linspace(0, 1, steps)  # 归一化的插值时间轴
+    #        for t in t_eval:
+    #            pos = pos_interpolator(t)    # 位置插值
+    #            rot = slerp(t)
+    #            # print("pos",pos)
+    #            self.robot.movel(np.concatenate([pos, rot.as_quat()]))
+    #            time.sleep(0.7)
+    #        pos_diff = np.linalg.norm(self.robot.curr_ep-waypoints[-1])
+    #        while pos_diff > max_diff:
+    #            self.robot.movel(waypoints[-1])
+    #            time.sleep(0.2)
+    #            pos_diff = np.linalg.norm(self.robot.curr_ep[:3]-waypoints[-1][:3])
+    #            print(f"pos_diff: {pos_diff}, curr {self.robot.curr_ep}, target {waypoints[-1]}")
+    #        # self.robot.reset_robot_force_config()
 
 def print_green(x):
     return print("\033[92m {}\033[00m".format(x))
@@ -75,7 +136,11 @@ class  RLTask:
         rl_thread = threading.Thread(target=self.finish_target_with_rl)
         rl_thread.start()
         self.rule_based_approach_target()
-        self.env.reset()
+        #self.env.reset()
+        #TODO: enable impendence mode
+        K=[1500, 800, 600, 55, 70, 55, 20]
+        D=[0.6, 0.6, 0.6, 0.6, 0.6, 0.6, 1]
+        self.robot.set_impendence_mode(K, D)
         self.env.enable_movement(True)
         rl_thread.join()
         time.sleep(1)
@@ -89,24 +154,29 @@ class  RLTask:
         waypoints = []
         curr_pos = self.robot.curr_ep
         move_config = self.config['rule_based_move_config']
-        #waypoints.append(curr_pos)
+
+        self.robot.set_position_mode()
         waypoints.append(move_config['point_above_object'])
         waypoints.append(move_config['point_object'])
-        #self.interpolate_move(waypoints)
-        self.move_waypoints(waypoints)
-        time.sleep(1.0)
+        self.interpolate_move(waypoints, "move_contact_obj")
+        #self.move_waypoints(waypoints)
+        print("has reach point obj")
+        #time.sleep(1.0)
 
-        # Grasp object
+        K=[2500, 2500, 2600, 55, 70, 55, 20]
+        D=[0.6, 0.6, 0.6, 0.6, 0.6, 0.6, 1]
+        self.robot.set_impendence_mode(K, D)
         self.robot.send_gripper_command(-1.0)
-        time.sleep(1.0)
+        time.sleep(0.5)
+
         waypoints.clear()
-        curr_pos = self.robot.curr_ep
-        #waypoints.append(curr_pos)
         waypoints.append(move_config['point_above_object'])
+        #self.interpolate_move(waypoints, "grab_object", max_diff=0.015)
+
+        #self.robot.set_position_mode()
         waypoints.append(move_config['point_above_target'])
-        #self.interpolate_move(waypoints)
-        self.move_waypoints(waypoints)
-        time.sleep(1.0)
+        self.interpolate_move(waypoints, "move above target pos", max_diff=0.015)
+        print(f"reach above_target")
 
     def move_waypoints(self, waypoints):
         for waypoint in waypoints:
@@ -117,63 +187,80 @@ class  RLTask:
                 pos_diff = np.linalg.norm(self.robot.curr_ep[:3]-waypoint[:3])
                 print(f"pos_diff: {pos_diff}, curr {self.robot.curr_ep}, target {waypoint}")
 
-    def interpolate_move(self, waypoints, timeout=2.0,min_segment_time=0.5):
-            """
-            多关键点平滑插值运动（纯归一化时间轴 + 权重分配）
-            :param waypoints: 关键帧列表 [[x,y,z,qx,qy,qz,qw], ...]
-            :param timeout: 总运动时间 (秒)
-            """
-            waypoints = np.array(waypoints)
-            waypoints = self.transto_same_hemisphere(waypoints)
-            if waypoints.shape[1] != 7:
-                raise ValueError("姿态必须是7维数组 [x,y,z,qx,qy,qz,qw]")
-            timeout = self.cal_timeout(waypoints[0],waypoints[-1])
-            # 1. 计算每段运动的平移距离和旋转角度
-            segment_distances = []
-            segment_angles = []
-            for i in range(len(waypoints) - 1):
-                # 平移距离 (米)
-                delta_pos = np.linalg.norm(waypoints[i+1, :3] - waypoints[i, :3])
-                segment_distances.append(delta_pos)
+    
+    def calculate_interpolation_steps(self, start_pos, end_pos, max_linear_velocity=0.05, control_rate=10):
+        """
+        根据最大线速度计算需要的插值步数
+        
+        参数:
+            max_linear_velocity: 最大线速度(m/s)
+            control_rate: 控制频率(Hz)
+        """
+        distance = np.linalg.norm(end_pos - start_pos)
+        
+        # 计算需要的时间和控制步数
+        time_needed = distance / max_linear_velocity
+        num_steps = int(time_needed * control_rate)
+        
+        return max(num_steps, 5)  # 至少1步
 
-                # 旋转角度 (弧度)
-                dot = np.dot(waypoints[i, 3:], waypoints[i+1, 3:])
-                dot = np.clip(dot, -1.0, 1.0)
-                theta = 2 * np.arccos(abs(dot))
-                segment_angles.append(theta)
 
-            # 2. 计算归一化的动态时间轴（基于position×10 + rotation×2）
-            segment_time = [
-                max((d * 15) + (a * 3), min_segment_time)
-                for d, a in zip(segment_distances, segment_angles)]
-            total_time= sum(segment_time)
-            # 生成归一化的时间轴 [0, ..., 1]
-            key_times = np.cumsum([0] + segment_time) / total_time
-            # 3. 位置插值 (动态时间轴 + 三次样条)
-            pos_interpolator = interp1d(
-                key_times,
-                waypoints[:, :3],
-                kind="linear",
-                axis=0
-            )
-            # 4. 姿态插值 (Slerp)
-            Rs = R.from_quat(waypoints[:, 3:])
-            slerp = Slerp(key_times, Rs)
-            # 5. 生成插值点并发送指令
-            steps = int(timeout*2)
-            t_eval = np.linspace(0, 1, steps)  # 归一化的插值时间轴
-            for t in t_eval:
-                pos = pos_interpolator(t)    # 位置插值
-                rot = slerp(t)
-                # print("pos",pos)
-                self.robot.movel(np.concatenate([pos, rot.as_quat()]))
-                time.sleep(0.7)
-            pos_diff = np.linalg.norm(self.robot.curr_ep-waypoints[-1])
-            while pos_diff > 0.001:
-                self.robot.movel(waypoints[-1])
-                time.sleep(0.2)
+    def linear_interpolate_pose(self, start_pose, end_pose):
+        """
+        线性插值位姿（位置线性插值，姿态球面线性插值）
+        
+        参数:
+            start_pose: 起始位姿Pose消息
+            end_pose: 目标位姿Pose消息  
+            num_points: 总插值点数
+            current_step: 当前步数
+            
+        返回:
+            interpolated_pose: 插值后的位姿
+        """
+        start_pos = np.array(start_pose[:3])
+        end_pos = np.array(end_pose[:3])
+        control_rate = 10
+        max_steps = self.calculate_interpolation_steps(start_pos, end_pos, control_rate=control_rate)
+        rate = rospy.Rate(control_rate)
+
+        # 姿态球面线性插值(SLERP)
+        start_quat = start_pose[3:]
+        end_quat = end_pose[3:]
+        key_times = [0, 1]
+        key_rots = R.from_quat([start_quat, end_quat])
+        slerp = Slerp(key_times, key_rots)    
+        
+        for i in range(max_steps):
+            # 位置线性插值
+            t = i / float(max_steps - 1) if max_steps > 1 else 1.0
+            interp_pos = start_pos + t * (end_pos - start_pos)
+        
+            # 使用球面线性插值
+            interp_rot = slerp(t)
+            interp_quat = interp_rot.as_quat()
+            
+            result_pose = np.concatenate((interp_pos, interp_quat))
+            self.robot.movel(result_pose)
+            rate.sleep()
+
+    def interpolate_move(self, waypoints, move_reason="", max_diff=0.007, timeout=2.0,min_segment_time=0.1):
+            print(f"move for reason: {move_reason}")
+            for waypoint in waypoints:
+                curr_pos = self.robot.curr_ep.copy()
+                self.linear_interpolate_pose(curr_pos, waypoint)
+            
+            end_time = time.time()
+            while True:
                 pos_diff = np.linalg.norm(self.robot.curr_ep[:3]-waypoints[-1][:3])
                 print(f"pos_diff: {pos_diff}, curr {self.robot.curr_ep}, target {waypoints[-1]}")
+                if pos_diff < max_diff:
+                    return
+                if time.time() - end_time > 3.0:
+                    print(f"out Time!")
+                    return
+                self.robot.movel(waypoints[-1])
+                time.sleep(0.2)
             # self.robot.reset_robot_force_config()
 
     def transto_same_hemisphere(self, waypoints: np.ndarray) -> np.ndarray:
@@ -248,12 +335,12 @@ class  RLTask:
                     observations=jax.device_put(obs), argmax=True, seed=key
                 )
                 t2=time.time()
-                print(f"sample time: {t2-t1}")
+                #print(f"sample time: {t2-t1}")
                 actions = np.asarray(jax.device_get(actions))
 
                 next_obs, rew, done, truncated, info = self.env.step(actions)
                 t3=time.time()
-                print(f"step time: {t3-t1}")
+                #print(f"step time: {t3-t1}")
                 obs = next_obs
             reward=rew
             if reward<=0:
@@ -266,7 +353,7 @@ class  RLTask:
     def move_arm_to_safe_pos(self):
         self.robot.send_gripper_command(1.0)
         time.sleep(0.5)
-        target_pos=calculate_offset_toolcoordinate(self.robot.curr_ep,x_offset=0,y_offset=0,z_offset=-0.03)
+        target_pos=calculate_offset_toolcoordinate(self.robot.curr_ep,x_offset=0,y_offset=0.03,z_offset=0.0)
         pos_diff = np.linalg.norm(self.robot.curr_ep[:3]-target_pos[:3])
         while pos_diff > 0.005:
             self.robot.movel(target_pos)
@@ -280,37 +367,49 @@ class  RLTask:
         move_config = self.config['rule_based_move_config']
         waypoints = []
         curr_pos = self.robot.curr_ep
-        # if curr far from finish task pos
-        self.robot.send_gripper_command(1.0)
-        waypoints.append(curr_pos)
-        pose_above_finish_target = copy.copy(self.finish_task_pos)
-        pose_above_finish_target[2] += 0.05
-        waypoints.append(pose_above_finish_target)
-        waypoints.append(self.finish_task_pos)
-        #self.interpolate_move(waypoints)
-        self.move_waypoints(waypoints)
-        time.sleep(1.0)
-        self.robot.send_gripper_command(-1.0)
-        time.sleep(0.5)
+        ## if curr far from finish task pos
+        ##waypoints.append(curr_pos)
+        #pose_above_finish_target = copy.copy(self.finish_task_pos)
+        #pose_above_finish_target[2] += 0.05
+        #waypoints.append(pose_above_finish_target)
+        #waypoints.append(self.finish_task_pos)
+        ##self.interpolate_move(waypoints)
+        #self.move_waypoints(waypoints)
+        #time.sleep(1.0)
+        #self.robot.send_gripper_command(-1.0)
+        #time.sleep(0.5)
 
         #Unplug the object
         unplug_pos = copy.copy(self.finish_task_pos)
         unplug_pos[0] += move_config['unplug_offset'][0]
         unplug_pos[1] += move_config['unplug_offset'][1]
         unplug_pos[2] += move_config['unplug_offset'][2]
-        self.robot.movel(unplug_pos)
+        waypoints.append(unplug_pos)
+        self.interpolate_move(waypoints, max_diff=0.02)
 
+        #TODO: set position mode
+        self.robot.set_position_mode()
         waypoints = []
-        #waypoints.append(unplug_pos)
-        above_unplug_pos = copy.copy(unplug_pos)
-        above_unplug_pos[2] += 0.05
-        waypoints.append(above_unplug_pos)
         waypoints.append(move_config['point_above_object'])
+        waypoints.append(move_config['point_contact_object'])
+        self.interpolate_move(waypoints)
+        print("reach contact object")
+        #time.sleep(1.0)
+
+        #TODO: set impendence mode
+        K=[1500, 800, 600, 55, 70, 55, 20]
+        D=[0.6, 0.6, 0.6, 0.6, 0.6, 0.6, 1]
+        self.robot.set_impendence_mode(K, D)
+        curr_pos = self.robot.curr_ep
+        waypoints.append(curr_pos)
         insert_point = copy.copy(move_config['point_object'])
-        insert_point[2] -= 0.005
-        waypoints.append(move_config['point_object'])
-        #self.interpolate_move(waypoints)
-        self.move_waypoints(waypoints)
-        time.sleep(1)
+        insert_point[1] -= 0.02
+        while self.robot.curr_force[1] > -10.0:
+            self.robot.movel(insert_point)
+            print(f" curr y force: {self.robot.curr_force[1]}")
+            time.sleep(0.2)
+
+        #time.sleep(0.5)
+        self.robot.set_position_mode()
         self.robot.send_gripper_command(1.0)
         self.move_arm_to_safe_pos()
