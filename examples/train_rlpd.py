@@ -65,6 +65,7 @@ devices = jax.local_devices()
 num_devices = len(devices)
 sharding = jax.sharding.PositionalSharding(devices)
 
+gl_save_checkpoint = False
 
 def print_green(x):
     return print("\033[92m {}\033[00m".format(x))
@@ -457,15 +458,16 @@ def learner(rng, agent, replay_buffer, demo_buffer, wandb_logger=None):
         if step % config.log_period == 0 and wandb_logger:
             wandb_logger.log(update_info, step=step)
             wandb_logger.log({"timer": timer.get_average_times()}, step=step)
-
-        if (
-            step > 0
+        global gl_save_checkpoint
+        if (gl_save_checkpoint == True or
+            (step > 0
             and config.checkpoint_period
-            and step % config.checkpoint_period == 0
+            and step % config.checkpoint_period == 0)
         ):
             checkpoints.save_checkpoint(
                 os.path.abspath(FLAGS.checkpoint_path), agent.state, step=step, keep=100
             )
+            gl_save_checkpoint = False
         update_end_t = time.time()
         time.sleep(max(0.0, 1.0 / learner_hz - (update_end_t - update_start_t)))
 
@@ -517,7 +519,7 @@ gl_listener_thread = None
 
 
 def start_key_listen_thread():
-    global gl_stop_state, gl_sem, gl_listener_thread
+    global gl_stop_state, gl_sem, gl_listener_thread, gl_save_checkpoint
 
     def on_press(key):
         global gl_stop_state, gl_sem
@@ -531,6 +533,8 @@ def start_key_listen_thread():
                     print(Fore.RED + "Stop training" + Style.RESET_ALL)
                     gl_stop_state.value = True
                 gl_sem.release()
+            if key.char.lower() == 's':
+                gl_save_checkpoint = True
         except AttributeError:
             pass
 

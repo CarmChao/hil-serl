@@ -100,6 +100,8 @@ class  RLTask:
         self.build_agent(config)
         self.finish_task_pos = None
         self.finish_rule_based_movement = False
+        self.target_random_x = 0.0
+        self.target_random_z = 0.0
 
     def build_agent(self, config):
         agent: SACAgentHybridSingleArm = make_sac_pixel_agent_hybrid_single_arm(
@@ -128,11 +130,14 @@ class  RLTask:
             observations=jax.device_put(obs), argmax=True, seed=self.rng
         )
 
-    def run(self, robot):
+    def run(self, robot, random_x, random_z):
         self.robot = robot
         self.robot.update_config(self.env.config)
         self.env.set_robot(robot)
         self.env.enable_movement(False)
+        self.target_random_x = random_x
+        self.target_random_z = random_z
+        self.finish_rule_based_movement = False
         rl_thread = threading.Thread(target=self.finish_target_with_rl)
         rl_thread.start()
         self.rule_based_approach_target()
@@ -170,13 +175,20 @@ class  RLTask:
         time.sleep(0.5)
 
         waypoints.clear()
-        waypoints.append(move_config['point_above_object'])
+        high_above = move_config['point_above_object'].copy()
+        high_above[1] += 0.02
+        waypoints.append(high_above)
         #self.interpolate_move(waypoints, "grab_object", max_diff=0.015)
 
         #self.robot.set_position_mode()
-        waypoints.append(move_config['point_above_target'])
+        target_pos = move_config['point_above_target'].copy()
+        target_pos[0] += self.target_random_x
+        target_pos[2] += self.target_random_z
+        print(f"target_pos: {target_pos}, rand_x {self.target_random_x}, rand_z {self.target_random_z}")
+        waypoints.append(target_pos)
         self.interpolate_move(waypoints, "move above target pos", max_diff=0.015)
         print(f"reach above_target")
+        self.finish_rule_based_movement = True
 
     def move_waypoints(self, waypoints):
         for waypoint in waypoints:
@@ -188,7 +200,7 @@ class  RLTask:
                 print(f"pos_diff: {pos_diff}, curr {self.robot.curr_ep}, target {waypoint}")
 
     
-    def calculate_interpolation_steps(self, start_pos, end_pos, max_linear_velocity=0.05, control_rate=10):
+    def calculate_interpolation_steps(self, start_pos, end_pos, max_linear_velocity=0.09, control_rate=10):
         """
         根据最大线速度计算需要的插值步数
         
@@ -220,7 +232,7 @@ class  RLTask:
         """
         start_pos = np.array(start_pose[:3])
         end_pos = np.array(end_pose[:3])
-        control_rate = 10
+        control_rate = 15
         max_steps = self.calculate_interpolation_steps(start_pos, end_pos, control_rate=control_rate)
         rate = rospy.Rate(control_rate)
 
@@ -326,7 +338,7 @@ class  RLTask:
         #obs, _ = self.env.reset()
         self.rng, sampling_rng = jax.random.split(self.rng)
         reward = 0
-        while reward <= 0:
+        while reward <= 0.5:
             done=False
             while not done:
                 sampling_rng, key = jax.random.split(sampling_rng)
@@ -342,8 +354,18 @@ class  RLTask:
                 t3=time.time()
                 #print(f"step time: {t3-t1}")
                 obs = next_obs
+                if not self.finish_rule_based_movement:
+                    rew = 0.0
+                    done = False
             reward=rew
-            if reward<=0:
+            if reward<=0.5:
+                waypoints = []
+                move_config = self.config['rule_based_move_config']
+                target_pos = move_config['point_above_target'].copy()
+                target_pos[0] += self.target_random_x
+                target_pos[2] += self.target_random_z
+                waypoints.append(target_pos)
+                self.interpolate_move(waypoints, "move above target pos", max_diff=0.015)
                 self.env.reset()
 
 
@@ -355,7 +377,7 @@ class  RLTask:
         time.sleep(0.5)
         target_pos=calculate_offset_toolcoordinate(self.robot.curr_ep,x_offset=0,y_offset=0.03,z_offset=0.0)
         pos_diff = np.linalg.norm(self.robot.curr_ep[:3]-target_pos[:3])
-        while pos_diff > 0.005:
+        while pos_diff > 0.008:
             self.robot.movel(target_pos)
             time.sleep(0.2)
             pos_diff = np.linalg.norm(self.robot.curr_ep[:3]-target_pos[:3])
@@ -385,7 +407,7 @@ class  RLTask:
         unplug_pos[1] += move_config['unplug_offset'][1]
         unplug_pos[2] += move_config['unplug_offset'][2]
         waypoints.append(unplug_pos)
-        self.interpolate_move(waypoints, max_diff=0.02)
+        self.interpolate_move(waypoints, max_diff=0.015)
 
         #TODO: set position mode
         self.robot.set_position_mode()

@@ -417,8 +417,8 @@ class RobotRosEnv(gym.Env):
             self.cycle_count = 0
             joint_reset = True
 
-        self.go_to_reset(joint_reset=joint_reset)
-        self.robot.reset_robot_force_config()
+        #self.go_to_reset(joint_reset=joint_reset)
+        #self.robot.reset_robot_force_config()
         self.curr_path_length = 0
 
         obs = self._get_obs()

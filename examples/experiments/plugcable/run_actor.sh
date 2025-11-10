@@ -4,11 +4,11 @@ export WANDB_ENTITY=zjq19990202@gmail.com
 export WANDB_API_KEY=0a88034024ec899c79a9809b84c3a4f01c8b191d 
 python ../../train_rlpd.py "$@" \
     --exp_name=plug_cable \
-    --checkpoint_path=ckpt_plug \
+    --checkpoint_path=ckpt_plug_2\
     --demo_path=... \
     --actor \
-    #-eval_checkpoint_step=14000 \
-    #-eval_n_trajs=100 \
+    -eval_checkpoint_step=12000 \
+    -eval_n_trajs=100 \
 
     
 

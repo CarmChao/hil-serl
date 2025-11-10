@@ -20,6 +20,14 @@ class TaskScheduler:
         if len(self.tasks) == 0:
             raise ValueError("No tasks loaded")
         self.robot = RobotRosInterface(self.tasks[0].env.config)
+        while True:
+            curr_pos = self.robot.curr_left_end_pos.copy()
+            if len(curr_pos) == 7 and np.abs(np.array(curr_pos)).sum() > 0.1:
+                break
+            time.sleep(0.2)
+            print("waitting for recv robot status")
+
+        self.left_start_pose = [0.0]*7
 
     def load_tasks(self):
         tasks = []
@@ -38,24 +46,28 @@ class TaskScheduler:
         self.move_to_start()
         # self.robot.reset_robot_force_config()
         all_task_completed = True
-        for task in self.tasks:
-            result = task.run(self.robot)
-            if result:
-                task.env = None
-                task.log_current_pos()
-                #task.move_arm_to_safe_pos()
-                print(f"task {task.name} completed successfully")
-            else:
-                print(f"task {task.name} failed")
-                all_task_completed = False
-                break
-        #self.move_to_start()
+        self.left_start_pose = self.robot.curr_left_end_pos.copy()
+        random_x = 0.0
+        random_z = 0.0
+        while True:
+            for task in self.tasks:
+                result = task.run(self.robot, random_x, -random_z)
+                if result:
+                    task.log_current_pos()
+                    #task.move_arm_to_safe_pos()
+                    print(f"task {task.name} completed successfully")
+                else:
+                    print(f"task {task.name} failed")
+                    all_task_completed = False
+                    break
+            #self.move_to_start()
 
-        if all_task_completed:
-            for task in reversed(self.tasks):
-                task.reset_object()
+            if all_task_completed:
+                for task in reversed(self.tasks):
+                    task.reset_object()
 
-        self.move_motherboard_random()
+            random_x, random_z = self.move_motherboard_random()
+            time.sleep(2.0)
 
     def schedule_task(self, task):
         # Implement task scheduling logic here
@@ -78,33 +90,36 @@ class TaskScheduler:
         #TODO left_arm press motherboard
 
     def move_motherboard_random(self):
-        K=[1500, 800, 600, 55, 70, 55, 20]
+        K=[2500, 800, 2000, 55, 70, 75, 20]
         D=[0.6, 0.6, 0.6, 0.6, 0.6, 0.6, 1]
         self.robot.set_impendence_mode(K, D, arm='A')
-        current_pose = self.robot.curr_left_end_pos.copy()
-        reset_pose = current_pose
+        reset_pose = self.left_start_pose.copy()
         reset_euler = R.from_quat(reset_pose[3:]).as_euler('xzy')
-        count = 5
-        while count > 0:
-            if True:  # randomize reset position in xy plane
-                rand_x = np.random.uniform(
-                    -0.02, 0.02
-                )
-                reset_pose[0] += rand_x
-                rand_z = np.random.uniform(
-                    -0.02, 0.02
-                )
-                reset_pose[2] += rand_z
-                rand_yaw = np.random.uniform(
-                    -0.02, 0.02
-                )
-                reset_euler[2] += rand_yaw
-                print(f"Random val: x: {rand_x}, z: {rand_z}, yaw: {rand_yaw}")
-                quat = R.from_euler("xzy", reset_euler).as_quat()
-                reset_pose = np.concatenate([reset_pose[:3], quat])
-                self.robot.movel(reset_pose, 'A')
-                time.sleep(3)
-                count -= 1
+        if True:  # randomize reset position in xy plane
+            rand_x = np.random.uniform(
+                -0.01, 0.01
+            )
+            rand_x += np.sign(rand_x)*0.02
+            reset_pose[0] += rand_x
+            rand_z = np.random.uniform(
+                -0.01, 0.01
+            )
+            rand_z += np.sign(rand_z)*0.02
+            reset_pose[2] += rand_z
+            rand_yaw = np.random.uniform(
+                -0.02, 0.02
+            )
+            rand_yaw += np.sign(rand_yaw)*0.01
+            reset_euler[2] += rand_yaw
+            quat = R.from_euler("xzy", reset_euler).as_quat()
+            reset_pose = np.concatenate([reset_pose[:3], quat])
+            self.robot.movel(reset_pose, 'A')
+            time.sleep(2)
+            curr_pos = self.robot.curr_left_end_pos
+            moved_x = curr_pos[0] - self.left_start_pose[0]
+            moved_z = curr_pos[2] - self.left_start_pose[2]
+            print(f"Random val: x: {rand_x}, z: {rand_z}, yaw: {rand_yaw}, movex,y {moved_x}, {moved_z}")
+            return moved_x, moved_z
 
 
 def main(_):
