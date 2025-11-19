@@ -52,20 +52,20 @@ class RightEnvConfig(DefaultEnvConfig):
     # CLS_CAMERAS = {
     #     "wrist2cls": "/2/camera/color/image_raw",
     # }
-    RESET_POSE = np.array([0.450, -0.18, 0.11, 0.00, 0, 0.5 * np.pi])
+    RESET_POSE = np.array([0.3923, -0.175, 0.115, 0.00, 0, 0.5 * np.pi])
     #ABS_POSE_LIMIT_LOW = np.array([0.42, -0.23, 0.08, -0.1, -0.02, 0.5 * np.pi - 0.2])
     #ABS_POSE_LIMIT_HIGH = np.array([0.48, -0.16, 0.15, 0.1, 0.02, 0.5 * np.pi + 0.2])
-    ABS_POSE_LIMIT_LOW = np.array([0.32, -0.33, 0.00, -0.1, -0.02, 0.5 * np.pi - 0.2])
-    ABS_POSE_LIMIT_HIGH = np.array([0.58, -0.06, 0.25, 0.1, 0.02, 0.5 * np.pi + 0.2])
+    ABS_POSE_LIMIT_LOW = np.array([0.22, -0.33, 0.00, -0.2, -0.01, 0.5 * np.pi - 0.3])
+    ABS_POSE_LIMIT_HIGH = np.array([0.48, -0.17, 0.250, 0.2, 0.01, 0.5 * np.pi + 0.3])
     gripper_open = 0.4
     gripper_close = 0
 
-    RANDOM_RESET = False
+    RANDOM_RESET = True
     RANDOM_XZ_RANGE = 0.03
     RANDOM_RY_RANGE = 0.02
     ACTION_SCALE = (0.02, 0.05, 1)
     DISPLAY_IMAGE = True
-    MAX_EPISODE_LENGTH = 250
+    MAX_EPISODE_LENGTH = 200
 
     FORCE_PARAM = {
         "fc_mode": [1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0],
@@ -116,7 +116,7 @@ class TrainConfig(DefaultTrainingConfig):
         if classifier and self.classifier_keys is not None:
             env = MultiCameraBinaryRewardClassifierWrapper(
                 env=env,
-                model_path="/home/amigos/ChaoW/yolov/runs/classify/train3/weights/best.pt",
+                model_path="/home/amigos/ChaoW/yolov/runs/classify/train4/weights/best.pt",
                 target_hz=10,
             )
         if not fake_env:

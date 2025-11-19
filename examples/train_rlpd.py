@@ -123,7 +123,7 @@ def actor(agent, data_store, intvn_data_store, env, sampling_rng):
     """
     This is the actor loop, which runs when "--actor" is set to True.
     """
-    K=[1500, 800, 600, 55, 70, 55, 20]
+    K=[1500, 800, 800, 55, 70, 55, 20]
     D=[0.6, 0.6, 0.6, 0.6, 0.6, 0.6, 1]
     env.robot.set_impendence_mode(K, D, arm='A')
     env.robot.set_impendence_mode(K, D, arm='B')

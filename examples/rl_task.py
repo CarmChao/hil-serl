@@ -141,9 +141,8 @@ class  RLTask:
         rl_thread = threading.Thread(target=self.finish_target_with_rl)
         rl_thread.start()
         self.rule_based_approach_target()
-        #self.env.reset()
         #TODO: enable impendence mode
-        K=[1500, 800, 600, 55, 70, 55, 20]
+        K=[1500, 800, 800, 55, 70, 55, 20]
         D=[0.6, 0.6, 0.6, 0.6, 0.6, 0.6, 1]
         self.robot.set_impendence_mode(K, D)
         self.env.enable_movement(True)
@@ -171,6 +170,8 @@ class  RLTask:
         K=[2500, 2500, 2600, 55, 70, 55, 20]
         D=[0.6, 0.6, 0.6, 0.6, 0.6, 0.6, 1]
         self.robot.set_impendence_mode(K, D)
+        self.robot.send_gripper_command(-1.0)
+        time.sleep(0.2)
         self.robot.send_gripper_command(-1.0)
         time.sleep(0.5)
 
@@ -335,7 +336,7 @@ class  RLTask:
         #time.sleep(5)
         #return True
         obs, reward, done, truncated, info = self.env.step([0.0]*7)
-        #obs, _ = self.env.reset()
+        obs, _ = self.env.reset()
         self.rng, sampling_rng = jax.random.split(self.rng)
         reward = 0
         while reward <= 0.5:
@@ -402,7 +403,7 @@ class  RLTask:
         #time.sleep(0.5)
 
         #Unplug the object
-        unplug_pos = copy.copy(self.finish_task_pos)
+        unplug_pos = self.robot.curr_ep.copy() #copy.copy(self.finish_task_pos)
         unplug_pos[0] += move_config['unplug_offset'][0]
         unplug_pos[1] += move_config['unplug_offset'][1]
         unplug_pos[2] += move_config['unplug_offset'][2]
@@ -414,7 +415,7 @@ class  RLTask:
         waypoints = []
         waypoints.append(move_config['point_above_object'])
         waypoints.append(move_config['point_contact_object'])
-        self.interpolate_move(waypoints)
+        self.interpolate_move(waypoints, max_diff=0.005)
         print("reach contact object")
         #time.sleep(1.0)
 

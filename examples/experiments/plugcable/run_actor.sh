@@ -7,8 +7,8 @@ python ../../train_rlpd.py "$@" \
     --checkpoint_path=ckpt_plug_2\
     --demo_path=... \
     --actor \
-    -eval_checkpoint_step=12000 \
-    -eval_n_trajs=100 \
+    #-eval_checkpoint_step=17000 \
+    #-eval_n_trajs=100 \
 
     
 
