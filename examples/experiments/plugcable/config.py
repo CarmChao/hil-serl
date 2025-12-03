@@ -37,35 +37,35 @@ class RightEnvConfig(DefaultEnvConfig):
     TASK = "plugcable"
     ARM = "marvin_B"
     CAMERAS = {
-        "wrist": "/wrist1/color/image_raw",  # "/camera_r/color/image_raw",
-        "wrist2": "/wrist2/color/image_raw",  # "/camera_l/color/image_raw",
+        "wrist": "/camera_l/color/image_raw",  # "/camera_r/color/image_raw",
+        "wrist2": "/camera_r/color/image_raw",  # "/camera_l/color/image_raw",
         # "side": "/wrist/color/image_raw",
     }
     DEPTH_CAMERAS = {
     }
     IMAGE_CROP = {
-        "wrist": lambda img: img[110:470, 550:940],
-        "wrist2": lambda img: img[180:590, 390:850],
-        "cls": lambda img: img[98:528, 486:969],
+    "wrist": lambda img: img[0:315, 259:640],  #camera_l
+    "wrist2": lambda img: img[0:328, 271:639],   #camera_r
+    "cls": lambda img: img[7:277, 247:646],     
     }
-    # cls_keys = ["wrist2"]
-    # CLS_CAMERAS = {
-    #     "wrist2cls": "/2/camera/color/image_raw",
-    # }
-    RESET_POSE = np.array([0.3923, -0.175, 0.115, 0.00, 0, 0.5 * np.pi])
+    cls_keys = ["wrist2"]
+    CLS_CAMERAS = {
+         "wrist2cls": "/2/camera/color/image_raw",
+     }
+    RESET_POSE = np.array([0.443025173626766,  -0.14085340511992737,0.22050729975461944, 0.00, 0, 0.5 * np.pi]) #x,z,y
     #ABS_POSE_LIMIT_LOW = np.array([0.42, -0.23, 0.08, -0.1, -0.02, 0.5 * np.pi - 0.2])
     #ABS_POSE_LIMIT_HIGH = np.array([0.48, -0.16, 0.15, 0.1, 0.02, 0.5 * np.pi + 0.2])
-    ABS_POSE_LIMIT_LOW = np.array([0.22, -0.33, 0.00, -0.2, -0.01, 0.5 * np.pi - 0.3])
-    ABS_POSE_LIMIT_HIGH = np.array([0.48, -0.17, 0.250, 0.2, 0.01, 0.5 * np.pi + 0.3])
+    ABS_POSE_LIMIT_LOW = np.array([0.40, -0.23, 0.20, -0.1, -0.02, 0.5 * np.pi - 0.2])
+    ABS_POSE_LIMIT_HIGH = np.array([0.50, -0.13, 0.40, 0.1, 0.02, 0.5 * np.pi + 0.2])
     gripper_open = 0.4
     gripper_close = 0
 
-    RANDOM_RESET = True
+    RANDOM_RESET = False
     RANDOM_XZ_RANGE = 0.03
     RANDOM_RY_RANGE = 0.02
     ACTION_SCALE = (0.02, 0.05, 1)
     DISPLAY_IMAGE = True
-    MAX_EPISODE_LENGTH = 200
+    MAX_EPISODE_LENGTH = 250
 
     FORCE_PARAM = {
         "fc_mode": [1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0],
@@ -112,11 +112,11 @@ class TrainConfig(DefaultTrainingConfig):
         env = Quat2EulerWrapper(env)
         env = SERLObsWrapper(env, proprio_keys=self.proprio_keys)
         env = ChunkingWrapper(env, obs_horizon=1, act_exec_horizon=None)
-        classifier = True 
+        classifier = True
         if classifier and self.classifier_keys is not None:
             env = MultiCameraBinaryRewardClassifierWrapper(
                 env=env,
-                model_path="/home/amigos/ChaoW/yolov/runs/classify/train4/weights/best.pt",
+                model_path="/Robotics/hil-serl/examples/experiments/plugcable/best.pt",
                 target_hz=10,
             )
         if not fake_env:

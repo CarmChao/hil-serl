@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+import os
+os.environ["ORBAX_FORCE_SYNC"] = "1"
 
 import glob
 import time
@@ -8,7 +10,7 @@ import numpy as np
 import tqdm
 from absl import app, flags
 from flax.training import checkpoints
-import os
+import flax
 import sys
 import signal
 import copy
@@ -30,6 +32,7 @@ from serl_launcher.utils.train_utils import concat_batches
 from ros_robot_env.ros_robot_interface import RobotRosInterface
 from agentlace.trainer import TrainerServer, TrainerClient
 from agentlace.data.data_store import QueuedDataStore
+from orbax.checkpoint import Checkpointer, PyTreeCheckpointHandler
 
 from serl_launcher.utils.launcher import (
     make_sac_pixel_agent,
@@ -60,6 +63,7 @@ flags.DEFINE_boolean(
     "debug", False, "Debug mode."
 )  # debug mode will disable wandb logging
 
+flax.config.update('flax_use_orbax_checkpointing', False)
 
 devices = jax.local_devices()
 num_devices = len(devices)
@@ -80,7 +84,7 @@ def has_checkpoint_folder(directory):
     # 遍历所有项，检查是否存在以 "checkpoint_" 开头的文件夹
     for item in items:
         item_path = os.path.join(directory, item)
-        if os.path.isdir(item_path) and item.startswith("checkpoint_"):
+        if os.path.exists(item_path) and item.startswith("checkpoint_"):
             return True
     return False
 
@@ -139,6 +143,18 @@ def actor(agent, data_store, intvn_data_store, env, sampling_rng):
         )
         print_green(f"Eval ckpt {FLAGS.eval_checkpoint_step}")
         agent = agent.replace(state=ckpt)
+        save_eval_transition = True
+        episode_trans = []
+        if save_eval_transition:
+            from datetime import datetime
+
+            format_str = "%Y%m%d_%H%M%S"
+            current_timestamp = datetime.now().strftime(format_str)
+            evaluation_data_path = os.path.join(
+                FLAGS.checkpoint_path, f"evaluate_{current_timestamp}"
+            )
+            if not os.path.exists(evaluation_data_path):
+                os.makedirs(evaluation_data_path)
 
         for episode in range(FLAGS.eval_n_trajs):
             obs, _ = env.reset()
@@ -156,6 +172,15 @@ def actor(agent, data_store, intvn_data_store, env, sampling_rng):
                 actions = np.asarray(jax.device_get(actions))
 
                 next_obs, reward, done, truncated, info = env.step(actions)
+                if save_eval_transition:
+                    transition = dict(
+                        observations=obs,
+                        actions=actions,
+                        rewards=reward,
+                        dones=done,
+                    )
+                    episode_trans.append(transition)
+
                 if FLAGS.remove_xy:
                     next_obs = remove_xy(next_obs)
                 obs = next_obs
@@ -166,6 +191,16 @@ def actor(agent, data_store, intvn_data_store, env, sampling_rng):
 
                     success_counter += int(reward > 0)
                     env.has_done = False
+                    if save_eval_transition:
+                        with open(
+                            os.path.join(
+                                evaluation_data_path, f"transitions_{episode}.pkl"
+                            ),
+                            "wb",
+                        ) as f:
+                            pkl.dump(episode_trans, f)
+                            episode_trans = []
+
                     print(reward)
                     print(f"{success_counter}/{episode + 1}")
 
@@ -356,6 +391,11 @@ def learner(rng, agent, replay_buffer, demo_buffer, wandb_logger=None):
     step = start_step
     print("run before callback")
 
+    sync_handler = PyTreeCheckpointHandler(
+        use_ocdbt=False,  # 使用传统文件格式，避免新异步后端
+    )
+    sync_checkpointer = Checkpointer(sync_handler)
+
     def stats_callback(type: str, payload: dict) -> dict:
         """Callback for when server receives stats request."""
         assert type == "send-stats", f"Invalid request type: {type}"
@@ -465,8 +505,7 @@ def learner(rng, agent, replay_buffer, demo_buffer, wandb_logger=None):
             and step % config.checkpoint_period == 0)
         ):
             checkpoints.save_checkpoint(
-                os.path.abspath(FLAGS.checkpoint_path), agent.state, step=step, keep=100
-            )
+                os.path.abspath(FLAGS.checkpoint_path), agent.state, step=step, keep=100)
             gl_save_checkpoint = False
         update_end_t = time.time()
         time.sleep(max(0.0, 1.0 / learner_hz - (update_end_t - update_start_t)))
@@ -578,9 +617,6 @@ def main(_):
         save_video=FLAGS.save_video,
         classifier=True,
     )
-    robot = RobotRosInterface(env.config)
-    env.set_robot(robot)
-    env.robot.reset_robot_force_config()
     env = RecordEpisodeStatistics(env)
     print(f"env observe space {env.observation_space}")
     print(f"env action space {env.action_space}")
@@ -756,7 +792,9 @@ def main(_):
         sampling_rng = jax.device_put(sampling_rng, sharding.replicate())
         data_store = QueuedDataStore(50000)  # the queue size on the actor
         intvn_data_store = QueuedDataStore(50000)
-
+        robot = RobotRosInterface(env.config)
+        env.set_robot(robot)
+        env.robot.reset_robot_force_config()
         # actor loop
         print_green("starting actor loop")
         start_key_listen_thread()
