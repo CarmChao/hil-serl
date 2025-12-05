@@ -138,7 +138,7 @@ class InteractiveImageSubscriber:
 
 def main():
     try:
-        topic_name = '/wrist1/color/image_raw'  # 请根据实际情况修改
+        topic_name = sys.argv[1]  # 请根据实际情况修改
         node = InteractiveImageSubscriber(topic_name)
         node.run()
     except KeyboardInterrupt:
