@@ -127,7 +127,7 @@ class  RLTask:
         # warm up agent
         obs = self.env.observation_space.sample()
         actions, _ = self.agent.sample_actions(
-            observations=jax.device_put(obs), argmax=True, seed=self.rng
+            observations=jax.device_put(obs), argmax=False, seed=self.rng
         )
 
     def run(self, robot, random_x, random_z):
@@ -142,7 +142,7 @@ class  RLTask:
         rl_thread.start()
         self.rule_based_approach_target()
         #TODO: enable impendence mode
-        K=[1500, 800, 800, 55, 70, 55, 20]
+        K=[1000, 1000, 1000, 70, 70, 70, 20]
         D=[0.6, 0.6, 0.6, 0.6, 0.6, 0.6, 1]
         self.robot.set_impendence_mode(K, D)
         self.env.enable_movement(True)
@@ -325,20 +325,10 @@ class  RLTask:
         return np.max((timeout,2),axis=0)
 
     def finish_target_with_rl(self):
-        #run_time = 5
-        #while run_time > 0:
-        #    rand_action = np.random.rand(7)*0.02
-        #    self.env.step(rand_action)
-        #    print("Simulate rl............")
-        #    run_time -= 1
-        #    time.sleep(0.7)
-        #print("Finish RL part")
-        #time.sleep(5)
-        #return True
         obs, reward, done, truncated, info = self.env.step([0.0]*7)
-        obs, _ = self.env.reset()
         self.rng, sampling_rng = jax.random.split(self.rng)
         reward = 0
+        self.env.reset(move_robot=False)
         while reward <= 0.5:
             done=False
             while not done:
@@ -350,14 +340,21 @@ class  RLTask:
                 t2=time.time()
                 #print(f"sample time: {t2-t1}")
                 actions = np.asarray(jax.device_get(actions))
-
-                next_obs, rew, done, truncated, info = self.env.step(actions)
-                t3=time.time()
-                #print(f"step time: {t3-t1}")
-                obs = next_obs
+                
+                #TODO: make step() inside if to prevent finish_rule_based_movement changed after step()
                 if not self.finish_rule_based_movement:
+                    next_obs, rew, done, truncated, info = self.env.step(actions)
+                    t3=time.time()
+                    obs = next_obs
                     rew = 0.0
                     done = False
+                else:
+                    next_obs, rew, done, truncated, info = self.env.step(actions)
+                    t3=time.time()
+                    obs = next_obs
+
+                #print(f"step time: {t3-t1}")
+
             reward=rew
             if reward<=0.5:
                 waypoints = []
@@ -367,7 +364,7 @@ class  RLTask:
                 target_pos[2] += self.target_random_z
                 waypoints.append(target_pos)
                 self.interpolate_move(waypoints, "move above target pos", max_diff=0.015)
-                self.env.reset()
+                self.env.reset(move_robot=False)
 
 
     def log_current_pos(self):
@@ -414,10 +411,10 @@ class  RLTask:
         self.robot.set_position_mode()
         waypoints = []
         waypoints.append(move_config['point_above_object'])
-        waypoints.append(move_config['point_contact_object'])
-        self.interpolate_move(waypoints, max_diff=0.005)
+        waypoints.append(move_config['point_back_bracket'])
+        self.interpolate_move(waypoints, max_diff=0.008)
         print("reach contact object")
-        #time.sleep(1.0)
+        
 
         #TODO: set impendence mode
         K=[1500, 800, 600, 55, 70, 55, 20]
@@ -427,7 +424,7 @@ class  RLTask:
         waypoints.append(curr_pos)
         insert_point = copy.copy(move_config['point_object'])
         insert_point[1] -= 0.02
-        while self.robot.curr_force[1] > -10.0:
+        while self.robot.curr_force[1] < 10.0:
             self.robot.movel(insert_point)
             print(f" curr y force: {self.robot.curr_force[1]}")
             time.sleep(0.2)

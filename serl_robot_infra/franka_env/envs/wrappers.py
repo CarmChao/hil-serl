@@ -142,6 +142,10 @@ class Quat2EulerWrapper(gym.ObservationWrapper):
         )
         return observation
 
+    def reset(self, **kwargs):
+        obs, _ = self.env.reset(**kwargs)
+        return self.observation(obs), _
+
 
 class Quat2R2Wrapper(gym.ObservationWrapper):
     """

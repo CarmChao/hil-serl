@@ -63,6 +63,9 @@ class ForcePenaltyWrapper(gym.Wrapper):
 
         return observation, reward, terminated, truncated, info
 
+    def reset(self, **kwargs):
+        return self.env.reset(**kwargs)
+
 
 class TimePenaltyWrapper(gym.Wrapper):
     def __init__(self, env):

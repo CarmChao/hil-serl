@@ -1,4 +1,3 @@
-
 from absl import app, flags
 import yaml
 import numpy as np
@@ -121,7 +120,7 @@ class TaskScheduler:
                 for task in reversed(self.tasks):
                     task.reset_object()
             
-            time.sleep(10.0)
+            time.sleep(2.0)
             #random_x, random_z = self.move_motherboard_random()
             #time.sleep(2.0)
 

@@ -52,7 +52,7 @@ class RightEnvConfig(DefaultEnvConfig):
     CLS_CAMERAS = {
          "wrist2cls": "/2/camera/color/image_raw",
      }
-    RESET_POSE = np.array([0.443025173626766,  -0.14085340511992737,0.22050729975461944, 0.00, 0, 0.5 * np.pi]) #x,z,y
+    RESET_POSE = np.array([0.443025173626766,  -0.16085340511992737,0.22050729975461944, 0.00, 0, 0.5 * np.pi]) #x,z,y
     #ABS_POSE_LIMIT_LOW = np.array([0.42, -0.23, 0.08, -0.1, -0.02, 0.5 * np.pi - 0.2])
     #ABS_POSE_LIMIT_HIGH = np.array([0.48, -0.16, 0.15, 0.1, 0.02, 0.5 * np.pi + 0.2])
     ABS_POSE_LIMIT_LOW = np.array([0.40, -0.23, 0.20, -0.1, -0.02, 0.5 * np.pi - 0.2])
@@ -60,8 +60,8 @@ class RightEnvConfig(DefaultEnvConfig):
     gripper_open = 0.4
     gripper_close = 0
 
-    RANDOM_RESET = False
-    RANDOM_XZ_RANGE = 0.03
+    RANDOM_RESET = True
+    RANDOM_XZ_RANGE = 0.02
     RANDOM_RY_RANGE = 0.02
     ACTION_SCALE = (0.02, 0.05, 1)
     DISPLAY_IMAGE = True

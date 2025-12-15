@@ -402,7 +402,7 @@ class RobotRosEnv(gym.Env):
             print("joint reset")
             time.sleep(1.0)
 
-    def reset(self, joint_reset=False, **kwargs):
+    def reset(self, joint_reset=False, move_robot=True, **kwargs):
         self.last_gripper_act = time.time()
         # TODO: update param
         # requests.post(self.url + "update_param", json=self.config.COMPLIANCE_PARAM)
@@ -416,8 +416,8 @@ class RobotRosEnv(gym.Env):
         ):
             self.cycle_count = 0
             joint_reset = True
-
-        self.go_to_reset(joint_reset=joint_reset)
+        if move_robot:
+            self.go_to_reset(joint_reset=joint_reset)
         #self.robot.reset_robot_force_config()
         self.curr_path_length = 0
 

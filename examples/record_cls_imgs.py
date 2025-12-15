@@ -23,8 +23,8 @@ failed_key = False
 quit = False
 
 # 定义保存路径
-SUCCESS_DIR = "/home/amigos/ChaoW/yolov/dataset/success"
-FAIL_DIR = "/home/amigos/ChaoW/yolov/dataset/fail"
+SUCCESS_DIR = "/Robotics/hil-serl/examples/experiments/plugcable/dataset/success"
+FAIL_DIR = "/Robotics/hil-serl/examples/experiments/plugcable/dataset/fail"
 
 def create_directories():
     """创建保存图像的目录"""
