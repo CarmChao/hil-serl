@@ -8,13 +8,6 @@ from torch.optim.optimizer import Optimizer
 
 
 class SACAgent:
-    """
-    SAC Agent - PyTorch 版本
-    参考 LeRobot 官方实现风格：
-    1. Policy 和 Agent 分离
-    2. Optimizer 在外部管理
-    3. Forward 方法分模块
-    """
     policy: SACPolicy
     optimizers: Dict[str, Optimizer]
     lr_schedulers: None
@@ -35,8 +28,140 @@ class SACAgent:
         
         self.policy.to(self.device)
     
+    @classmethod
+    def create_pixels(
+        cls,
+        seed: int,
+        sample_obs: Dict[str, Any],
+        sample_action: np.ndarray,
+        # 网络配置
+        encoder_type: str = "resnet-pretrained",
+        use_proprio: bool = True,
+        image_keys: Tuple[str, ...] = ("image",),
+        # Policy 配置
+        policy_kwargs: Dict[str, Any] = None,
+        policy_network_kwargs: Dict[str, Any] = None,
+        critic_network_kwargs: Dict[str, Any] = None,
+        # SAC 配置
+        temperature_init: float = 1e-2,
+        discount: float = 0.97,
+        backup_entropy: bool = False,
+        critic_ensemble_size: int = 2,
+        critic_subsample_size: Optional[int] = None,
+        reward_bias: float = 0.0,
+        target_entropy: Optional[float] = None,
+        # 数据增强
+        augmentation_function: Optional[callable] = None,
+        # 学习率
+        actor_lr: float = 3e-4,
+        critic_lr: float = 3e-4,
+        temperature_lr: float = 3e-4,
+        # 其他
+        grad_clip_norm: float = 1.0,
+        device: str = "cuda",
+    ) -> "SACAgent":
+        """
+        创建基于像素输入的 SAC Agent
+        对应 JAX 版本的 SACAgent.create_pixels
+        """
+        torch.manual_seed(seed)
+        
+        # 默认参数
+        if policy_kwargs is None:
+            policy_kwargs = {
+                "tanh_squash_distribution": True,
+                "std_parameterization": "exp",
+                "std_min": 1e-5,
+                "std_max": 5,
+            }
+        if policy_network_kwargs is None:
+            policy_network_kwargs = {
+                "hidden_dims": [256, 256],
+                "use_layer_norm": True,
+            }
+        if critic_network_kwargs is None:
+            critic_network_kwargs = {
+                "hidden_dims": [256, 256],
+                "use_layer_norm": True,
+            }
+        
+        # 计算 target_entropy
+        action_dim = sample_action.shape[-1]
+        if target_entropy is None:
+            target_entropy = -action_dim / 2
+        
+        # 创建 SACPolicy
+        policy = SACPolicy(
+            sample_obs=sample_obs,
+            sample_action=sample_action,
+            encoder_type=encoder_type,
+            use_proprio=use_proprio,
+            image_keys=image_keys,
+            policy_kwargs=policy_kwargs,
+            policy_network_kwargs=policy_network_kwargs,
+            critic_network_kwargs=critic_network_kwargs,
+            temperature_init=temperature_init,
+            discount=discount,
+            backup_entropy=backup_entropy,
+            critic_ensemble_size=critic_ensemble_size,
+            critic_subsample_size=critic_subsample_size,
+            reward_bias=reward_bias,
+            target_entropy=target_entropy,
+            augmentation_function=augmentation_function,
+        )
+        
+        policy.to(device)
+        
+        # 创建 Optimizers
+        optimizers = cls._create_optimizers(
+            policy=policy,
+            actor_lr=actor_lr,
+            critic_lr=critic_lr,
+            temperature_lr=temperature_lr,
+        )
+        
+        return cls(
+            policy=policy,
+            optimizers=optimizers,
+            lr_schedulers=None,
+            grad_clip_norm=grad_clip_norm,
+            device=device,
+        )
+    
+    @staticmethod
+    def _create_optimizers(
+        policy: SACPolicy,
+        actor_lr: float = 3e-4,
+        critic_lr: float = 3e-4,
+        temperature_lr: float = 3e-4,
+    ) -> Dict[str, Optimizer]:
+        """创建优化器"""
+        # Actor optimizer
+        if hasattr(policy, 'config') and hasattr(policy.config, 'shared_encoder') and policy.config.shared_encoder:
+            actor_params = [
+                p for n, p in policy.actor.named_parameters()
+                if not n.startswith("encoder")
+            ]
+        else:
+            actor_params = policy.actor.parameters()
+        
+        optimizers = {
+            "actor": torch.optim.Adam(params=actor_params, lr=actor_lr),
+            "critic": torch.optim.Adam(params=policy.critic_ensemble.parameters(), lr=critic_lr),
+            "temperature": torch.optim.Adam(params=[policy.log_alpha], lr=temperature_lr),
+        }
+        
+        # Discrete critic optimizer（如果存在）
+        if hasattr(policy, 'discrete_critic') and policy.discrete_critic is not None:
+            optimizers["grasp_critic"] = torch.optim.Adam(
+                params=policy.discrete_critic.parameters(),
+                lr=critic_lr
+            )
+        
+        return optimizers
+    
     def get_params(self) -> Dict[str, Any]:
-        """获取参数用于网络传输，参考 LeRobot push_actor_policy_to_queue"""
+        """获取参数用于网络传输"""
         params = {
             "actor": {k: v.cpu().clone() for k, v in self.policy.actor.state_dict().items()},
             "critic": {k: v.cpu().clone() for k, v in self.policy.critic_ensemble.state_dict().items()},
@@ -50,7 +175,7 @@ class SACAgent:
         return params
     
     def set_params(self, params: Dict[str, Any]):
-        """设置参数，用于 Actor 端接收 Learner 的参数"""
+        """设置参数"""
         if "actor" in params:
             self.policy.actor.load_state_dict(
                 {k: v.to(self.device) for k, v in params["actor"].items()}
@@ -99,15 +224,10 @@ class SACAgent:
         batch: Dict[str, Any],
         networks_to_update: FrozenSet[str] = frozenset({"critic", "actor", "temperature"}),
     ) -> Dict[str, float]:
-        """
-        更新网络，返回训练 info
-        参考 LeRobot 的 add_actor_information_and_train
-        使用 policy.forward(batch, model=...) 计算 loss
-        """
+        """更新网络，返回训练 info"""
         self.policy.train()
         batch = self._prepare_batch(batch)
         
-        # 构建 forward_batch，参考 LeRobot 格式
         forward_batch = {
             "action": batch["actions"],
             "reward": batch["rewards"],
@@ -116,7 +236,6 @@ class SACAgent:
             "done": batch.get("dones", 1.0 - batch.get("masks", torch.ones_like(batch["rewards"]))),
         }
         
-        # 添加额外的 penalty 信息
         if "grasp_penalty" in batch:
             forward_batch["grasp_penalty"] = batch["grasp_penalty"]
         if "acc_penalty" in batch:
@@ -126,73 +245,51 @@ class SACAgent:
         
         training_info = {}
         
-        # ========== 更新 Critic ==========
         if "critic" in networks_to_update:
             critic_output = self.policy.forward(forward_batch, model="critic")
             loss_critic = critic_output["loss_critic"]
-            
             self.optimizers["critic"].zero_grad()
             loss_critic.backward()
-            torch.nn.utils.clip_grad_norm_(
-                self.policy.critic_ensemble.parameters(), self.grad_clip_norm
-            )
+            torch.nn.utils.clip_grad_norm_(self.policy.critic_ensemble.parameters(), self.grad_clip_norm)
             self.optimizers["critic"].step()
-            
             training_info["loss_critic"] = loss_critic.item()
         
-        # ========== 更新 Grasp Critic ==========
         if "grasp_critic" in networks_to_update:
             if hasattr(self.policy, 'discrete_critic') and self.policy.discrete_critic is not None:
                 discrete_output = self.policy.forward(forward_batch, model="discrete_critic")
                 loss_discrete = discrete_output["loss_discrete_critic"]
-                
                 self.optimizers["grasp_critic"].zero_grad()
                 loss_discrete.backward()
-                torch.nn.utils.clip_grad_norm_(
-                    self.policy.discrete_critic.parameters(), self.grad_clip_norm
-                )
+                torch.nn.utils.clip_grad_norm_(self.policy.discrete_critic.parameters(), self.grad_clip_norm)
                 self.optimizers["grasp_critic"].step()
-                
                 training_info["loss_grasp_critic"] = loss_discrete.item()
         
-        # ========== 更新 Actor ==========
         if "actor" in networks_to_update:
             actor_output = self.policy.forward(forward_batch, model="actor")
             loss_actor = actor_output["loss_actor"]
-            
             self.optimizers["actor"].zero_grad()
             loss_actor.backward()
-            torch.nn.utils.clip_grad_norm_(
-                self.policy.actor.parameters(), self.grad_clip_norm
-            )
+            torch.nn.utils.clip_grad_norm_(self.policy.actor.parameters(), self.grad_clip_norm)
             self.optimizers["actor"].step()
-            
             training_info["loss_actor"] = loss_actor.item()
         
-        # ========== 更新 Temperature ==========
         if "temperature" in networks_to_update:
             temp_output = self.policy.forward(forward_batch, model="temperature")
             loss_temperature = temp_output["loss_temperature"]
-            
             self.optimizers["temperature"].zero_grad()
             loss_temperature.backward()
             torch.nn.utils.clip_grad_norm_([self.policy.log_alpha], self.grad_clip_norm)
             self.optimizers["temperature"].step()
-            
-            # 更新 temperature 缓存
             self.policy.update_temperature()
-            
             training_info["loss_temperature"] = loss_temperature.item()
             training_info["temperature"] = self.policy.temperature
         
-        # ========== 更新 Target Networks ==========
         if "critic" in networks_to_update or "grasp_critic" in networks_to_update:
             self.policy.update_target_networks()
         
         return training_info
     
     def _prepare_observations(self, observations: Dict[str, Any]) -> Dict[str, torch.Tensor]:
-        """将观测转换为 tensor"""
         obs_tensor = {}
         for k, v in observations.items():
             if isinstance(v, np.ndarray):
@@ -207,7 +304,6 @@ class SACAgent:
         return obs_tensor
     
     def _prepare_batch(self, batch: Dict[str, Any]) -> Dict[str, Any]:
-        """将 batch 转换为 tensor"""
         def convert(v):
             if isinstance(v, dict):
                 return {k: convert(vv) for k, vv in v.items()}
@@ -215,76 +311,7 @@ class SACAgent:
                 return torch.from_numpy(v).float().to(self.device)
             elif isinstance(v, torch.Tensor):
                 return v.to(self.device)
-            elif hasattr(v, 'unfreeze'):  # Flax frozen dict 兼容
+            elif hasattr(v, 'unfreeze'):
                 return convert(dict(v.unfreeze()))
             return v
         return convert(batch)
-
-
-# ========== 工厂函数 ==========
-
-def make_optimizers_and_scheduler(
-    policy: SACPolicy,
-    actor_lr: float = 3e-4,
-    critic_lr: float = 3e-4,
-    temperature_lr: float = 3e-4,
-) -> Tuple[Dict[str, Optimizer], None]:
-    """
-    创建优化器，参考 LeRobot 的 make_optimizers_and_scheduler
-    """
-    # Actor optimizer
-    if hasattr(policy, 'config') and hasattr(policy.config, 'shared_encoder') and policy.config.shared_encoder:
-        actor_params = [
-            p for n, p in policy.actor.named_parameters()
-            if not n.startswith("encoder")
-        ]
-    else:
-        actor_params = policy.actor.parameters()
-    
-    optimizer_actor = torch.optim.Adam(params=actor_params, lr=actor_lr)
-    optimizer_critic = torch.optim.Adam(params=policy.critic_ensemble.parameters(), lr=critic_lr)
-    optimizer_temperature = torch.optim.Adam(params=[policy.log_alpha], lr=temperature_lr)
-    
-    optimizers = {
-        "actor": optimizer_actor,
-        "critic": optimizer_critic,
-        "temperature": optimizer_temperature,
-    }
-    
-    # Discrete critic optimizer（如果存在）
-    if hasattr(policy, 'discrete_critic') and policy.discrete_critic is not None:
-        optimizer_discrete_critic = torch.optim.Adam(
-            params=policy.discrete_critic.parameters(),
-            lr=critic_lr
-        )
-        optimizers["grasp_critic"] = optimizer_discrete_critic
-    
-    lr_scheduler = None
-    return optimizers, lr_scheduler
-
-
-def make_sac_agent(
-    policy: SACPolicy,
-    actor_lr: float = 3e-4,
-    critic_lr: float = 3e-4,
-    temperature_lr: float = 3e-4,
-    grad_clip_norm: float = 1.0,
-    device: str = "cuda",
-) -> SACAgent:
-    """
-    创建 SACAgent 的便捷函数
-    """
-    optimizers, lr_scheduler = make_optimizers_and_scheduler(
-        policy=policy,
-        actor_lr=actor_lr,
-        critic_lr=critic_lr,
-        temperature_lr=temperature_lr,
-    )
-    
-    return SACAgent(
-        policy=policy,
-        optimizers=optimizers,
-        lr_schedulers=lr_scheduler,
-        grad_clip_norm=grad_clip_norm,
-        device=device,
-    )
