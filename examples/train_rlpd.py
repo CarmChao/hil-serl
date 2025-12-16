@@ -1,11 +1,10 @@
 #!/usr/bin/env python3
 import os
+
 os.environ["ORBAX_FORCE_SYNC"] = "1"
 
 import glob
 import time
-import jax
-import jax.numpy as jnp
 import numpy as np
 import tqdm
 from absl import app, flags
@@ -24,9 +23,7 @@ from natsort import natsorted
 import gymnasium as gym
 import cv2
 
-from serl_launcher.agents.continuous.sac import SACAgent
-from serl_launcher.agents.continuous.sac_hybrid_single import SACAgentHybridSingleArm
-from serl_launcher.agents.continuous.sac_hybrid_dual import SACAgentHybridDualArm
+from serl_launcher.agents.continuous.lerobot_sac_agent import SACAgent
 from serl_launcher.utils.timer_utils import Timer
 from serl_launcher.utils.train_utils import concat_batches
 from ros_robot_env.ros_robot_interface import RobotRosInterface
@@ -35,15 +32,22 @@ from agentlace.data.data_store import QueuedDataStore
 from orbax.checkpoint import Checkpointer, PyTreeCheckpointHandler
 
 from serl_launcher.utils.launcher import (
-    make_sac_pixel_agent,
-    make_sac_pixel_agent_hybrid_single_arm,
-    make_sac_pixel_agent_hybrid_dual_arm,
     make_trainer_config,
     make_wandb_logger,
 )
+from serl_launcher.utils.lerobot_launcher import make_sac_pixel_agent
 from serl_launcher.data.data_store import MemoryEfficientReplayBufferDataStore
 
 from experiments.mappings import CONFIG_MAPPING
+
+from lerobot.configs import parser
+
+from lerobot.utils.train_utils import (
+    get_step_checkpoint_dir,
+    load_training_state as utils_load_training_state,
+    save_checkpoint,
+    update_last_checkpoint,
+)
 
 FLAGS = flags.FLAGS
 
@@ -57,19 +61,15 @@ flags.DEFINE_string("checkpoint_path", None, "Path to save checkpoints.")
 flags.DEFINE_integer("eval_checkpoint_step", 0, "Step to evaluate the checkpoint.")
 flags.DEFINE_integer("eval_n_trajs", 0, "Number of trajectories to evaluate.")
 flags.DEFINE_boolean("save_video", False, "Save video.")
-flags.DEFINE_boolean("remove_xy", False, "Remove X Y coordinate")
 
 flags.DEFINE_boolean(
     "debug", False, "Debug mode."
 )  # debug mode will disable wandb logging
 
-flax.config.update('flax_use_orbax_checkpointing', False)
-
-devices = jax.local_devices()
-num_devices = len(devices)
-sharding = jax.sharding.PositionalSharding(devices)
+flax.config.update("flax_use_orbax_checkpointing", False)
 
 gl_save_checkpoint = False
+
 
 def print_green(x):
     return print("\033[92m {}\033[00m".format(x))
@@ -87,12 +87,6 @@ def has_checkpoint_folder(directory):
         if os.path.exists(item_path) and item.startswith("checkpoint_"):
             return True
     return False
-
-
-def remove_xy(observation):
-    removed = observation["state"][0][2:]
-    observation["state"] = removed[None, :]
-    return observation
 
 
 def convert_image_format(transition):
@@ -120,29 +114,110 @@ def convert_image_format(transition):
     return transition
 
 
+def save_training_checkpoint(
+    cfg: TrainRLServerPipelineConfig,
+    optimization_step: int,
+    online_steps: int,
+    interaction_message: dict | None,
+    policy: nn.Module,
+    optimizers: dict[str, Optimizer],
+    replay_buffer: ReplayBuffer,
+    offline_replay_buffer: ReplayBuffer | None = None,
+    dataset_repo_id: str | None = None,
+    fps: int = 30,
+) -> None:
+    """
+    Save training checkpoint and associated data.
+
+    This function performs the following steps:
+    1. Creates a checkpoint directory with the current optimization step
+    2. Saves the policy model, configuration, and optimizer states
+    3. Saves the current interaction step for resuming training
+    4. Updates the "last" checkpoint symlink to point to this checkpoint
+    5. Saves the replay buffer as a dataset for later use
+    6. If an offline replay buffer exists, saves it as a separate dataset
+
+    Args:
+        cfg: Training configuration
+        optimization_step: Current optimization step
+        online_steps: Total number of online steps
+        interaction_message: Dictionary containing interaction information
+        policy: Policy model to save
+        optimizers: Dictionary of optimizers
+        replay_buffer: Replay buffer to save as dataset
+        offline_replay_buffer: Optional offline replay buffer to save
+        dataset_repo_id: Repository ID for dataset
+        fps: Frames per second for dataset
+    """
+    logging.info(f"Checkpoint policy after step {optimization_step}")
+    _num_digits = max(6, len(str(online_steps)))
+    interaction_step = interaction_message["Interaction step"] if interaction_message is not None else 0
+
+    # Create checkpoint directory
+    checkpoint_dir = get_step_checkpoint_dir(cfg.output_dir, online_steps, optimization_step)
+
+    # Save checkpoint
+    save_checkpoint(
+        checkpoint_dir=checkpoint_dir,
+        step=optimization_step,
+        cfg=cfg,
+        policy=policy,
+        optimizer=optimizers,
+        scheduler=None,
+    )
+
+    # Save interaction step manually
+    training_state_dir = os.path.join(checkpoint_dir, TRAINING_STATE_DIR)
+    os.makedirs(training_state_dir, exist_ok=True)
+    training_state = {"step": optimization_step, "interaction_step": interaction_step}
+    torch.save(training_state, os.path.join(training_state_dir, "training_state.pt"))
+
+    # Update the "last" symlink
+    update_last_checkpoint(checkpoint_dir)
+
+    # TODO : temporary save replay buffer here, remove later when on the robot
+    # We want to control this with the keyboard inputs
+    dataset_dir = os.path.join(cfg.output_dir, "dataset")
+    if os.path.exists(dataset_dir) and os.path.isdir(dataset_dir):
+        shutil.rmtree(dataset_dir)
+
+    # Save dataset
+    # NOTE: Handle the case where the dataset repo id is not specified in the config
+    # eg. RL training without demonstrations data
+    repo_id_buffer_save = cfg.env.task if dataset_repo_id is None else dataset_repo_id
+    replay_buffer.to_lerobot_dataset(repo_id=repo_id_buffer_save, fps=fps, root=dataset_dir)
+
+    if offline_replay_buffer is not None:
+        dataset_offline_dir = os.path.join(cfg.output_dir, "dataset_offline")
+        if os.path.exists(dataset_offline_dir) and os.path.isdir(dataset_offline_dir):
+            shutil.rmtree(dataset_offline_dir)
+
+        offline_replay_buffer.to_lerobot_dataset(
+            cfg.dataset.repo_id,
+            fps=fps,
+            root=dataset_offline_dir,
+        )
+
+    logging.info("Resume training")
+
+
 ##############################################################################
 
 
-def actor(agent, data_store, intvn_data_store, env, sampling_rng):
+def actor(agent, data_store, intvn_data_store, env):
     """
     This is the actor loop, which runs when "--actor" is set to True.
     """
-    K=[1500, 800, 800, 55, 70, 55, 20]
-    D=[0.6, 0.6, 0.6, 0.6, 0.6, 0.6, 1]
-    env.robot.set_impendence_mode(K, D, arm='A')
-    env.robot.set_impendence_mode(K, D, arm='B')
+    #TODO move this to other place
+    K = [1500, 800, 800, 55, 70, 55, 20]
+    D = [0.6, 0.6, 0.6, 0.6, 0.6, 0.6, 1]
+    env.robot.set_impendence_mode(K, D, arm="A")
+    env.robot.set_impendence_mode(K, D, arm="B")
     global gl_stop_state
     if FLAGS.eval_checkpoint_step:
         success_counter = 0
         time_list = []
 
-        ckpt = checkpoints.restore_checkpoint(
-            os.path.abspath(FLAGS.checkpoint_path),
-            agent.state,
-            step=FLAGS.eval_checkpoint_step,
-        )
-        print_green(f"Eval ckpt {FLAGS.eval_checkpoint_step}")
-        agent = agent.replace(state=ckpt)
         save_eval_transition = True
         episode_trans = []
         if save_eval_transition:
@@ -158,18 +233,13 @@ def actor(agent, data_store, intvn_data_store, env, sampling_rng):
 
         for episode in range(FLAGS.eval_n_trajs):
             obs, _ = env.reset()
-            if FLAGS.remove_xy:
-                obs = remove_xy(obs)
             done = False
-            start_time = time.time()
             while not done:
                 while gl_stop_state.value:
                     time.sleep(0.5)
-                sampling_rng, key = jax.random.split(sampling_rng)
                 actions, _ = agent.sample_actions(
-                    observations=jax.device_put(obs), argmax=False, seed=key
-                )
-                actions = np.asarray(jax.device_get(actions))
+                    observations=obs, argmax=False)
+                actions = np.asarray(actions)
 
                 next_obs, reward, done, truncated, info = env.step(actions)
                 if save_eval_transition:
@@ -181,8 +251,6 @@ def actor(agent, data_store, intvn_data_store, env, sampling_rng):
                     )
                     episode_trans.append(transition)
 
-                if FLAGS.remove_xy:
-                    next_obs = remove_xy(next_obs)
                 obs = next_obs
 
                 if done:
@@ -238,7 +306,7 @@ def actor(agent, data_store, intvn_data_store, env, sampling_rng):
     # Function to update the agent with new params
     def update_params(params):
         nonlocal agent
-        agent = agent.replace(state=agent.state.replace(params=params))
+        agent.replace_params({'actor': params})
 
     client.recv_network_callback(update_params)
 
@@ -246,8 +314,6 @@ def actor(agent, data_store, intvn_data_store, env, sampling_rng):
     demo_transitions = []
 
     obs, _ = env.reset()
-    if FLAGS.remove_xy:
-        obs = remove_xy(obs)
     done = False
 
     # training loop
@@ -265,25 +331,17 @@ def actor(agent, data_store, intvn_data_store, env, sampling_rng):
             time.sleep(0.5)
         timer.tick("total")
         with timer.context("sample_actions"):
-            start_infer = time.perf_counter()
             if step < config.random_steps:
                 actions = env.action_space.sample()
             else:
-                sampling_rng, key = jax.random.split(sampling_rng)
                 actions, grasp_q_values = agent.sample_actions(
-                    observations=jax.device_put(obs),
-                    seed=key,
+                    observations=obs,
                     argmax=False,
                 )
-                actions = np.asarray(jax.device_get(actions))
-            end_infer = time.perf_counter()
+                actions = np.asarray(actions)
         # Step environment
         with timer.context("step_env"):
-            start_step = time.perf_counter()
             next_obs, reward, done, truncated, info = env.step(actions)
-            end_step = time.perf_counter()
-            if FLAGS.remove_xy:
-                next_obs = remove_xy(next_obs)
             if "left" in info:
                 info.pop("left")
             if "right" in info:
@@ -341,28 +399,27 @@ def actor(agent, data_store, intvn_data_store, env, sampling_rng):
                 already_intervened = False
                 res = client.update()
                 obs, _ = env.reset()
-                if FLAGS.remove_xy:
-                    obs = remove_xy(obs)
         flag_render = False
         if flag_render:
             env.render()
 
-        if step > 0 and config.buffer_period > 0 and step % config.buffer_period == 0:
-            # dump to pickle file
-            buffer_path = os.path.join(FLAGS.checkpoint_path, "buffer")
-            demo_buffer_path = os.path.join(FLAGS.checkpoint_path, "demo_buffer")
-            if not os.path.exists(buffer_path):
-                os.makedirs(buffer_path)
-            if not os.path.exists(demo_buffer_path):
-                os.makedirs(demo_buffer_path)
-            with open(os.path.join(buffer_path, f"transitions_{step}.pkl"), "wb") as f:
-                pkl.dump(transitions, f)
-                transitions = []
-            with open(
-                os.path.join(demo_buffer_path, f"transitions_{step}.pkl"), "wb"
-            ) as f:
-                pkl.dump(demo_transitions, f)
-                demo_transitions = []
+        # Save by learner
+        #if step > 0 and config.buffer_period > 0 and step % config.buffer_period == 0:
+        #    # dump to pickle file
+        #    buffer_path = os.path.join(FLAGS.checkpoint_path, "buffer")
+        #    demo_buffer_path = os.path.join(FLAGS.checkpoint_path, "demo_buffer")
+        #    if not os.path.exists(buffer_path):
+        #        os.makedirs(buffer_path)
+        #    if not os.path.exists(demo_buffer_path):
+        #        os.makedirs(demo_buffer_path)
+        #    with open(os.path.join(buffer_path, f"transitions_{step}.pkl"), "wb") as f:
+        #        pkl.dump(transitions, f)
+        #        transitions = []
+        #    with open(
+        #        os.path.join(demo_buffer_path, f"transitions_{step}.pkl"), "wb"
+        #    ) as f:
+        #        pkl.dump(demo_transitions, f)
+        #        demo_transitions = []
 
         timer.tock("total")
 
@@ -374,27 +431,14 @@ def actor(agent, data_store, intvn_data_store, env, sampling_rng):
 ##############################################################################
 
 
-def learner(rng, agent, replay_buffer, demo_buffer, wandb_logger=None):
+def learner(agent, replay_buffer, demo_buffer, wandb_logger=None):
     """
     The learner loop, which runs when "--learner" is set to True.
     """
-    start_step = (
-        int(
-            os.path.basename(
-                checkpoints.latest_checkpoint(os.path.abspath(FLAGS.checkpoint_path))
-            )[11:]
-        )
-        + 1
-        if FLAGS.checkpoint_path and has_checkpoint_folder(FLAGS.checkpoint_path)
-        else 0
-    )
+    #TODO get start step from agent
+    start_step = 0
     step = start_step
     print("run before callback")
-
-    sync_handler = PyTreeCheckpointHandler(
-        use_ocdbt=False,  # 使用传统文件格式，避免新异步后端
-    )
-    sync_checkpointer = Checkpointer(sync_handler)
 
     def stats_callback(type: str, payload: dict) -> dict:
         """Callback for when server receives stats request."""
@@ -425,7 +469,7 @@ def learner(rng, agent, replay_buffer, demo_buffer, wandb_logger=None):
     pbar.close()
 
     # send the initial network to the actor
-    server.publish_network(agent.state.params)
+    send_actor_policy(agent.policy)
     print_green("sent initial network to actor")
 
     # 50/50 sampling from RLPD, half from demo and half from online experience
@@ -458,6 +502,7 @@ def learner(rng, agent, replay_buffer, demo_buffer, wandb_logger=None):
     print_green(f"buffer size before step {len(replay_buffer)}")
     global gl_stop_state
     learner_hz = 10
+    utd_ratio = cfg.policy.utd_ratio
     for step in tqdm.tqdm(
         range(start_step, config.max_steps), dynamic_ncols=True, desc="learner"
     ):
@@ -466,7 +511,7 @@ def learner(rng, agent, replay_buffer, demo_buffer, wandb_logger=None):
         while gl_stop_state.value and gl_stop_learner:
             time.sleep(0.5)
         update_start_t = time.time()
-        for critic_step in range(config.cta_ratio - 1):
+        for critic_step in range(utd_ratio - 1):
             with timer.context("sample_replay_buffer"):
                 batch = next(replay_iterator)
                 demo_batch = next(demo_iterator)
@@ -485,31 +530,54 @@ def learner(rng, agent, replay_buffer, demo_buffer, wandb_logger=None):
             demo_batch = next(demo_iterator)
             batch = concat_batches(batch, demo_batch, axis=0)
             # print("before update actor")
-            agent, update_info = agent.update(
+            update_info = agent.update(
                 batch,
                 networks_to_update=train_networks_to_update,
             )
             # print("after update actor")
         # publish the updated network
+        agent.update_target_networks()
         if step > 0 and step % (config.steps_per_update) == 0:
-            agent = jax.block_until_ready(agent)
-            server.publish_network(agent.state.params)
-
+            push_actor_policy(agent.policy)
         if step % config.log_period == 0 and wandb_logger:
             wandb_logger.log(update_info, step=step)
             wandb_logger.log({"timer": timer.get_average_times()}, step=step)
         global gl_save_checkpoint
-        if (gl_save_checkpoint == True or
-            (step > 0
+        if gl_save_checkpoint == True or (
+            step > 0
             and config.checkpoint_period
-            and step % config.checkpoint_period == 0)
+            and step % config.checkpoint_period == 0
         ):
-            checkpoints.save_checkpoint(
-                os.path.abspath(FLAGS.checkpoint_path), agent.state, step=step, keep=100)
+            save_training_checkpoint(
+                cfg=cfg,
+                optimization_step=optimization_step,
+                online_steps=online_steps,
+                interaction_message=interaction_message,
+                policy=policy,
+                optimizers=optimizers,
+                replay_buffer=replay_buffer,
+                offline_replay_buffer=offline_replay_buffer,
+                dataset_repo_id=dataset_repo_id,
+                fps=fps,
+            )
             gl_save_checkpoint = False
         update_end_t = time.time()
         time.sleep(max(0.0, 1.0 / learner_hz - (update_end_t - update_start_t)))
 
+def send_actor_policy(policy):
+    logging.debug("[LEARNER] Pushing actor policy to the queue")
+
+    # Create a dictionary to hold all the state dicts
+    state_dicts = {"policy": move_state_dict_to_device(policy.actor.state_dict(), device="cpu")}
+
+    # Add discrete critic if it exists
+    if hasattr(policy, "discrete_critic") and policy.discrete_critic is not None:
+        state_dicts["discrete_critic"] = move_state_dict_to_device(
+            policy.discrete_critic.state_dict(), device="cpu"
+        )
+        logging.debug("[LEARNER] Including discrete critic in state dict push")
+
+    server.publish_network(state_dicts)
 
 ##############################################################################
 
@@ -572,7 +640,7 @@ def start_key_listen_thread():
                     print(Fore.RED + "Stop training" + Style.RESET_ALL)
                     gl_stop_state.value = True
                 gl_sem.release()
-            if key.char.lower() == 's':
+            if key.char.lower() == "c":
                 gl_save_checkpoint = True
         except AttributeError:
             pass
@@ -592,7 +660,66 @@ def handler(sig, frame):
     sys.exit(0)
 
 
-def main(_):
+def handle_resume_logic(cfg: TrainRLServerPipelineConfig) -> TrainRLServerPipelineConfig:
+    """
+    Handle the resume logic for training.
+
+    If resume is True:
+    - Verifies that a checkpoint exists
+    - Loads the checkpoint configuration
+    - Logs resumption details
+    - Returns the checkpoint configuration
+
+    If resume is False:
+    - Checks if an output directory exists (to prevent accidental overwriting)
+    - Returns the original configuration
+
+    Args:
+        cfg (TrainRLServerPipelineConfig): The training configuration
+
+    Returns:
+        TrainRLServerPipelineConfig: The updated configuration
+
+    Raises:
+        RuntimeError: If resume is True but no checkpoint found, or if resume is False but directory exists
+    """
+    out_dir = cfg.output_dir
+
+    # Case 1: Not resuming, but need to check if directory exists to prevent overwrites
+    if not cfg.resume:
+        checkpoint_dir = os.path.join(out_dir, CHECKPOINTS_DIR, LAST_CHECKPOINT_LINK)
+        if os.path.exists(checkpoint_dir):
+            raise RuntimeError(
+                f"Output directory {checkpoint_dir} already exists. Use `resume=true` to resume training."
+            )
+        return cfg
+
+    # Case 2: Resuming training
+    checkpoint_dir = os.path.join(out_dir, CHECKPOINTS_DIR, LAST_CHECKPOINT_LINK)
+    if not os.path.exists(checkpoint_dir):
+        raise RuntimeError(f"No model checkpoint found in {checkpoint_dir} for resume=True")
+
+    # Log that we found a valid checkpoint and are resuming
+    logging.info(
+        colored(
+            "Valid checkpoint found: resume=True detected, resuming previous run",
+            color="yellow",
+            attrs=["bold"],
+        )
+    )
+
+    # Load config using Draccus
+    checkpoint_cfg_path = os.path.join(checkpoint_dir, PRETRAINED_MODEL_DIR, "train_config.json")
+    checkpoint_cfg = TrainRLServerPipelineConfig.from_pretrained(checkpoint_cfg_path)
+
+    # Ensure resume flag is set in returned config
+    checkpoint_cfg.resume = True
+    return checkpoint_cfg
+
+
+
+@parser.wrap()
+def main(cfg: TrainRLServerPipelineConfig):
     use_ros2 = False
     if use_ros2:
         import rclpy
@@ -603,13 +730,15 @@ def main(_):
     shared_data, gl_sem = init_shared_state()
     gl_stop_state = ctypes.c_bool.from_buffer(shared_data)
 
+
+    cfg = handle_resume_logic(cfg)
+    set_seed(seed=cfg.seed)
+
+
     global config
     config = CONFIG_MAPPING[FLAGS.exp_name]()
 
     assert config.batch_size % num_devices == 0
-    # seed
-    rng = jax.random.PRNGKey(FLAGS.seed)
-    rng, sampling_rng = jax.random.split(rng)
 
     assert FLAGS.exp_name in CONFIG_MAPPING, "Experiment folder not found."
     env = config.get_environment(
@@ -620,78 +749,17 @@ def main(_):
     env = RecordEpisodeStatistics(env)
     print(f"env observe space {env.observation_space}")
     print(f"env action space {env.action_space}")
-    rng, sampling_rng = jax.random.split(rng)
 
-    if (
-        config.setup_mode == "single-arm-fixed-gripper"
-        or config.setup_mode == "dual-arm-fixed-gripper"
-    ):
-        agent: SACAgent = make_sac_pixel_agent(
-            seed=FLAGS.seed,
-            sample_obs=env.observation_space.sample(),
-            sample_action=env.action_space.sample(),
-            image_keys=config.image_keys,
-            encoder_type=config.encoder_type,
-            discount=config.discount,
-        )
-        include_grasp_penalty = False
-    elif config.setup_mode == "single-arm-learned-gripper":
-        obs = env.observation_space.sample()
-        if FLAGS.remove_xy:
-            obs = remove_xy(obs)
-        agent: SACAgentHybridSingleArm = make_sac_pixel_agent_hybrid_single_arm(
-            seed=FLAGS.seed,
-            sample_obs=obs,
-            sample_action=env.action_space.sample(),
-            image_keys=config.image_keys,
-            encoder_type=config.encoder_type,
-            discount=config.discount,
-        )
-        include_grasp_penalty = True
-    elif config.setup_mode == "dual-arm-learned-gripper":
-        agent: SACAgentHybridDualArm = make_sac_pixel_agent_hybrid_dual_arm(
-            seed=FLAGS.seed,
-            sample_obs=env.observation_space.sample(),
-            sample_action=env.action_space.sample(),
-            image_keys=config.image_keys,
-            encoder_type=config.encoder_type,
-            discount=config.discount,
-        )
-        include_grasp_penalty = True
-    else:
-        raise NotImplementedError(f"Unknown setup mode: {config.setup_mode}")
-
-    # replicate agent across devices
-    # need the jnp.array to avoid a bug where device_put doesn't recognize primitives
-    # agent = jax.device_put(jax.tree_map(jnp.array, agent.), sharding.replicate())
-    # 模型系数放到GPU上
-    params_on_gpu = jax.device_put(
-        jax.tree_map(jnp.array, agent.state.params), sharding.replicate()
+    # Build or resume state
+    agent: SACAgent = make_sac_pixel_agent(
+        cfg,
+        sample_obs=env.observation_space.sample(),
+        sample_action=env.action_space.sample(),
+        is_learner = FLAGS.learner
     )
-    agent = agent.replace(state=agent.state.replace(params=params_on_gpu))
-
-    if FLAGS.checkpoint_path is not None and has_checkpoint_folder(
-        FLAGS.checkpoint_path
-    ):
-        input("Checkpoint path already exists. Press Enter to resume training.")
-        ckpt = checkpoints.restore_checkpoint(
-            os.path.abspath(FLAGS.checkpoint_path),
-            agent.state,
-        )
-        agent = agent.replace(state=ckpt)
-        ckpt_number = os.path.basename(
-            checkpoints.latest_checkpoint(os.path.abspath(FLAGS.checkpoint_path))
-        )[11:]
-        print_green(f"Loaded previous checkpoint at step {ckpt_number}.")
 
     def create_replay_buffer_and_wandb_logger():
         obs_space = env.observation_space
-        if FLAGS.remove_xy:
-            new_space = copy.deepcopy(obs_space)
-            new_shape = list(new_space["state"].shape)
-            new_shape[-1] -= 2
-            new_space["state"] = gym.spaces.Box(-np.inf, np.inf, new_shape)
-            obs_space = new_space
         replay_buffer = MemoryEfficientReplayBufferDataStore(
             obs_space,
             env.action_space,
@@ -712,13 +780,6 @@ def main(_):
 
     if FLAGS.learner:
         obs_space = env.observation_space
-        if FLAGS.remove_xy:
-            new_space = copy.deepcopy(obs_space)
-            new_shape = list(new_space["state"].shape)
-            new_shape[-1] -= 2
-            new_space["state"] = gym.spaces.Box(-np.inf, np.inf, new_shape)
-            obs_space = new_space
-        sampling_rng = jax.device_put(sampling_rng, device=sharding.replicate())
         replay_buffer, wandb_logger = create_replay_buffer_and_wandb_logger()
         demo_buffer = MemoryEfficientReplayBufferDataStore(
             obs_space,
@@ -781,7 +842,6 @@ def main(_):
         # learner loop
         print_green("starting learner loop")
         learner(
-            sampling_rng,
             agent,
             replay_buffer,
             demo_buffer=demo_buffer,
@@ -789,7 +849,6 @@ def main(_):
         )
 
     elif FLAGS.actor:
-        sampling_rng = jax.device_put(sampling_rng, sharding.replicate())
         data_store = QueuedDataStore(50000)  # the queue size on the actor
         intvn_data_store = QueuedDataStore(50000)
         robot = RobotRosInterface(env.config)
@@ -803,7 +862,6 @@ def main(_):
             data_store,
             intvn_data_store,
             env,
-            sampling_rng,
         )
 
     else:
