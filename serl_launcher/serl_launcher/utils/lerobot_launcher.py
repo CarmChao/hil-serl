@@ -8,7 +8,7 @@ import torch
 from agentlace.trainer import TrainerConfig
 
 from serl_launcher.common.wandb import WandBLogger
-from serl_launcher.agents.continuous.sac import SACAgent
+from serl_launcher.agents.continuous.lerobot_sac_agent_demo import SACAgent
 from serl_launcher.agents.continuous.sac_hybrid_single import SACAgentHybridSingleArm
 from serl_launcher.agents.continuous.sac_hybrid_dual import SACAgentHybridDualArm
 
