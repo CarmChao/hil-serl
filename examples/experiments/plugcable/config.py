@@ -1,5 +1,3 @@
-import os
-
 import gymnasium as gym
 import numpy as np
 from experiments.config import DefaultTrainingConfig
@@ -80,21 +78,12 @@ class RightEnvConfig(DefaultEnvConfig):
 
 
 class TrainConfig(DefaultTrainingConfig):
-    RESET_POSE = np.array([0.61, -0.031, 0.245, -np.pi, 0.03, np.pi])
-    image_keys = ["observation.images.wrist"]
-    classifier_keys = ["cls", "wrist2"]
     proprio_keys = [
         "tcp_pose",
         "tcp_vel",
         "tcp_force",
         "tcp_torque",
     ]
-    buffer_period = 1000
-    checkpoint_period = 100
-    steps_per_update = 50
-    encoder_type = "resnet-pretrained"
-    setup_mode = "single-arm-learned-gripper"
-    batch_size = 256
 
     def get_environment(
         self, fake_env=False, save_video=False, classifier=True, sample=False
@@ -114,7 +103,7 @@ class TrainConfig(DefaultTrainingConfig):
         env = SERLObsWrapper(env, proprio_keys=self.proprio_keys)
         env = ChunkingWrapper(env, obs_horizon=1, act_exec_horizon=None)
         classifier = False
-        if classifier and self.classifier_keys is not None:
+        if classifier:
             env = MultiCameraBinaryRewardClassifierWrapper(
                 env=env,
                 model_path="/Robotics/hil-serl/examples/experiments/plugcable/best.pt",

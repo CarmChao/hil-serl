@@ -12,8 +12,6 @@ import sys
 import threading
 import time
 
-import cv2
-import gymnasium as gym
 import numpy as np
 import tqdm
 from agentlace.data.data_store import QueuedDataStore
@@ -36,14 +34,9 @@ from lerobot.utils.train_utils import (
     save_checkpoint,
     update_last_checkpoint,
 )
-from lerobot.utils.train_utils import (
-    load_training_state as utils_load_training_state,
-)
 from lerobot.utils.transition import (
     move_state_dict_to_device,
-    move_transition_to_device,
 )
-from natsort import natsorted
 from pynput import keyboard
 from ros_robot_env.ros_robot_interface import RobotRosInterface
 from serl_launcher.agents.continuous.lerobot_sac_agent import SACAgent
@@ -55,9 +48,6 @@ from serl_launcher.utils.lerobot_launcher import (
 )
 from serl_launcher.utils.timer_utils import Timer
 from termcolor import colored
-from torch import nn
-from torch.multiprocessing import Queue
-from torch.optim.optimizer import Optimizer
 
 gl_save_checkpoint = False
 logging.basicConfig(level=logging.INFO)
@@ -79,31 +69,6 @@ def has_checkpoint_folder(directory):
         if os.path.exists(item_path) and item.startswith("checkpoint_"):
             return True
     return False
-
-
-def convert_image_format(transition):
-    """将图像从(C,H,W)格式转换为(H,W,C)格式，并调整尺寸"""
-    image_keys = ["wrist", "wrist2", "wrist2_depth", "wrist_depth"]
-
-    for key in ["observations", "next_observations"]:
-        if key in transition:
-            obs = transition[key]
-            for img_key in image_keys:
-                if img_key in obs:
-                    img = obs[img_key]
-                    # 检查是否需要转换格式
-                    if len(img.shape) == 4 and img.shape[1] == 3:  # (1, 3, H, W)
-                        # 去掉batch维度并转换为channel-last
-                        img = img[0]  # (3, H, W)
-                        img = np.transpose(img, (1, 2, 0))  # (H, W, 3)
-                        img = cv2.resize(img, (128, 128))  # 调整到期望尺寸
-                        obs[img_key] = img
-                    elif len(img.shape) == 3 and img.shape[0] == 3:  # (3, H, W)
-                        # 转换为channel-last
-                        img = np.transpose(img, (1, 2, 0))  # (H, W, 3)
-                        img = cv2.resize(img, (128, 128))  # 调整到期望尺寸
-                        obs[img_key] = img
-    return transition
 
 
 def save_training_checkpoint(
@@ -168,7 +133,7 @@ def actor(cfg, agent, start_step, data_store, intvn_data_store, env):
     # env.robot.set_impendence_mode(K, D, arm="B")
     global gl_stop_state
     # TODO eval model from cfg
-    if False:
+    if cfg.eval_mode:
         success_counter = 0
         time_list = []
 
@@ -180,7 +145,9 @@ def actor(cfg, agent, start_step, data_store, intvn_data_store, env):
             format_str = "%Y%m%d_%H%M%S"
             current_timestamp = datetime.now().strftime(format_str)
             # TODO get save dir from cfg
-            evaluation_data_path = os.path.join("./", f"evaluate_{current_timestamp}")
+            evaluation_data_path = os.path.join(
+                "cfg.output_dir", f"evaluate_{current_timestamp}"
+            )
             if not os.path.exists(evaluation_data_path):
                 os.makedirs(evaluation_data_path)
         # TODO: eval traj
@@ -237,7 +204,7 @@ def actor(cfg, agent, start_step, data_store, intvn_data_store, env):
 
     client = TrainerClient(
         "actor_env",
-        "localhost",
+        cfg.env.trainer_ip,
         make_trainer_config(),
         data_stores=datastore_dict,
         wait_for_server=True,
@@ -267,7 +234,7 @@ def actor(cfg, agent, start_step, data_store, intvn_data_store, env):
     intervention_steps = 0
 
     pbar = tqdm.tqdm(
-        range(start_step, config.max_steps), desc="Actor step", dynamic_ncols=True
+        range(start_step, cfg.steps), desc="Actor step", dynamic_ncols=True
     )
     for step in pbar:
         while gl_stop_state.value:
@@ -275,19 +242,14 @@ def actor(cfg, agent, start_step, data_store, intvn_data_store, env):
         print("sample data")
         timer.tick("total")
         with timer.context("sample_actions"):
-            if step < config.random_steps:
-                actions = env.action_space.sample()
-            else:
-                print(f"img shape {obs['observation.images.wrist'].shape}")
-                actions, grasp_q_values = agent.sample_actions(
-                    observations=obs,
-                    argmax=False,
-                )
-                actions = np.asarray(actions)
+            actions, grasp_q_values = agent.sample_actions(
+                observations=obs,
+                argmax=False,
+            )
+            actions = np.asarray(actions)
         # Step environment
         with timer.context("step_env"):
             next_obs, reward, done, truncated, info = env.step(actions)
-            # next_obs["observation.images.wrist"] = next_obs.pop("wrist")
             if "left" in info:
                 info.pop("left")
             if "right" in info:
@@ -368,7 +330,7 @@ def actor(cfg, agent, start_step, data_store, intvn_data_store, env):
 
         timer.tock("total")
 
-        if step % config.log_period == 0:
+        if step % cfg.log_freq == 0:
             stats = {"timer": timer.get_average_times()}
             client.request("send-stats", stats)
 
@@ -399,13 +361,13 @@ def learner(cfg, agent, replay_buffer, start_step, demo_buffer, wandb_logger=Non
 
     # Loop to wait until replay_buffer is filled
     pbar = tqdm.tqdm(
-        total=config.training_starts,
+        total=cfg.policy.online_step_before_learning,
         initial=len(replay_buffer),
         desc="Filling up replay buffer",
         position=0,
         leave=True,
     )
-    while len(replay_buffer) < config.training_starts:
+    while len(replay_buffer) < cfg.policy.online_step_before_learning:
         pbar.update(len(replay_buffer) - pbar.n)  # Update progress bar
         print("waitting for replay buffer")
         time.sleep(1)
@@ -419,13 +381,13 @@ def learner(cfg, agent, replay_buffer, start_step, demo_buffer, wandb_logger=Non
     # 50/50 sampling from RLPD, half from demo and half from online experience
     replay_iterator = replay_buffer.get_iterator(
         sample_args={
-            "batch_size": config.batch_size,
+            "batch_size": cfg.batch_size,
             "pack_obs_and_next_obs": True,
         },
     )
     demo_iterator = demo_buffer.get_iterator(
         sample_args={
-            "batch_size": config.batch_size // 2,
+            "batch_size": cfg.batch_size // 2,
             "pack_obs_and_next_obs": True,
         },
     )
@@ -446,7 +408,7 @@ def learner(cfg, agent, replay_buffer, start_step, demo_buffer, wandb_logger=Non
     learner_hz = 10
     utd_ratio = cfg.policy.utd_ratio
     for step in tqdm.tqdm(
-        range(start_step, config.max_steps), dynamic_ncols=True, desc="learner"
+        range(start_step, cfg.policy.online_steps), dynamic_ncols=True, desc="learner"
     ):
         # run n-1 critic updates and 1 critic + actor update.
         # This makes training on GPU faster by reducing the large batch transfer time from CPU to GPU
@@ -479,21 +441,22 @@ def learner(cfg, agent, replay_buffer, start_step, demo_buffer, wandb_logger=Non
             # print("after update actor")
         # publish the updated network
         agent.update_target_networks()
-        if step > 0 and step % (config.steps_per_update) == 0:
+        if (
+            step > 0
+            and step
+            % (cfg.policy.actor_learner_config.policy_parameters_push_frequency)
+            == 0
+        ):
             send_actor_policy(server, agent.policy)
-        if step % config.log_period == 0 and wandb_logger:
+        if step % cfg.log_freq == 0 and wandb_logger:
             wandb_logger.log(update_info, step=step)
             wandb_logger.log({"timer": timer.get_average_times()}, step=step)
         global gl_save_checkpoint
-        if gl_save_checkpoint == True or (
-            step > 0
-            and config.checkpoint_period
-            and step % config.checkpoint_period == 0
-        ):
+        if gl_save_checkpoint == True or (step > 0 and step % cfg.save_freq == 0):
             save_training_checkpoint(
                 cfg=cfg,
                 optimization_step=step,
-                online_steps=config.max_steps,  # TODO: replace with cfg step
+                online_steps=cfg.policy.online_steps,  # TODO: replace with cfg step
                 agent=agent,
             )
             gl_save_checkpoint = False
@@ -566,10 +529,10 @@ gl_listener_thread = None
 
 
 def start_key_listen_thread():
-    global gl_stop_state, gl_sem, gl_listener_thread, gl_save_checkpoint
+    global gl_listener_thread
 
     def on_press(key):
-        global gl_stop_state, gl_sem
+        global gl_stop_state, gl_sem, gl_save_checkpoint
         try:
             if key == keyboard.Key.space:
                 gl_sem.acquire()
@@ -684,10 +647,10 @@ def main(cfg: TrainRLServerPipelineConfig):
     is_learner = not cfg.policy.is_actor
 
     global config
-    config = CONFIG_MAPPING[cfg.job_name]()
+    env_config = CONFIG_MAPPING[cfg.job_name]()
 
     assert cfg.job_name in CONFIG_MAPPING, "Experiment folder not found."
-    env = config.get_environment(
+    env = env_config.get_environment(
         fake_env=is_learner,
         save_video=False,
         classifier=True,
@@ -705,7 +668,7 @@ def main(cfg: TrainRLServerPipelineConfig):
             obs_space,
             env.action_space,
             capacity=cfg.policy.online_buffer_capacity,
-            image_keys=config.image_keys,  # TODO: Check whether the image key will be used
+            image_keys=cfg.env.image_keys,  # TODO: Check whether the image key will be used
             include_grasp_penalty=False,
             include_acc_penalty=True,
             include_act_penalty=True,
@@ -725,8 +688,8 @@ def main(cfg: TrainRLServerPipelineConfig):
         demo_buffer = MemoryEfficientReplayBufferDataStore(
             obs_space,
             env.action_space,
-            capacity=config.replay_buffer_capacity,
-            image_keys=config.image_keys,
+            capacity=cfg.policy.offline_buffer_capacity,
+            image_keys=cfg.env.image_keys,
             include_grasp_penalty=False,
             include_acc_penalty=True,
             include_act_penalty=True,
@@ -739,7 +702,6 @@ def main(cfg: TrainRLServerPipelineConfig):
                 with open(path, "rb") as f:
                     transitions = pkl.load(f)
                     for transition in transitions:
-                        transition = convert_image_format(transition)
                         if "infos" in transition:
                             for key in [
                                 "grasp_penalty",
