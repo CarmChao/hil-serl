@@ -7,6 +7,7 @@ python ../../train_rlpd.py "$@" \
     --config_path lerobot_config.yaml
     #-eval_checkpoint_step=40000 \
     #-eval_n_trajs=100\
+    #-W error::UserWarning 
 
     
 

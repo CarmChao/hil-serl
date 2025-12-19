@@ -1,4 +1,12 @@
 #!/usr/bin/env python3
+# Disable warnings
+import warnings
+
+from pydantic.warnings import UnsupportedFieldAttributeWarning
+
+# 忽略 wandb 中因 Pydantic 字段用法不规范产生的警告
+warnings.filterwarnings("ignore", category=UnsupportedFieldAttributeWarning)
+
 import os
 
 os.environ["ORBAX_FORCE_SYNC"] = "1"
@@ -656,8 +664,6 @@ def main(cfg: TrainRLServerPipelineConfig):
         classifier=True,
     )
     env = RecordEpisodeStatistics(env)
-    print(f"env observe space {env.observation_space}")
-    print(f"env action space {env.action_space}")
 
     # Build or resume state
     agent, start_step = make_sac_pixel_agent(cfg)

@@ -97,7 +97,10 @@ class RobotRosInterface:
             self.displayer.start()
 
         self.init_pub_sub_node()
-        print("Initialized Agilex")
+
+        while not self.wrist_img:
+            print("Waiting for wrist image...")
+            time.sleep(0.1)
 
     def update_config(self, config):
         self.config = config
