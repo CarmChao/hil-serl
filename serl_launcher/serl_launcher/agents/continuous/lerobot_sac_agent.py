@@ -1,13 +1,53 @@
-from typing import Dict, Any, Tuple, Optional, FrozenSet
+import logging
+import os
+from pathlib import Path
+from typing import Any, Dict, FrozenSet, Optional, Tuple
+
+import numpy as np
 import torch
 import torch.nn as nn
-import numpy as np
-
-from serl_launcher.networks.sac_policy import SACPolicy
 from lerobot.configs.train import TrainRLServerPipelineConfig
+from lerobot.configs.types import FeatureType
+from lerobot.envs.utils import env_to_policy_features
+from lerobot.policies.utils import validate_visual_features_consistency
+from lerobot.utils.constants import (
+    CHECKPOINTS_DIR,
+    LAST_CHECKPOINT_LINK,
+)
+from lerobot.utils.train_utils import (
+    load_training_state as utils_load_training_state,
+)
+from lerobot.utils.transition import move_state_dict_to_device
+from serl_launcher.networks.sac_policy import SACPolicy
+from serl_launcher.utils.train_utils import _unpack
 from torch.optim.optimizer import Optimizer
 
-from lerobot.policies.utils import validate_visual_features_consistency
+
+def print_dict_shapes(d, prefix=""):
+    """
+    递归打印嵌套字典中每个叶子节点的 key 路径和 shape。
+
+    Args:
+        d (dict): 要遍历的字典
+        prefix (str): 当前 key 的路径前缀（用于嵌套）
+    """
+    for k, v in d.items():
+        key_path = f"{prefix}:{k}" if prefix else k
+
+        if isinstance(v, dict):
+            # 递归进入子字典
+            print_dict_shapes(v, prefix=key_path)
+        else:
+            # 尝试获取 shape
+            if hasattr(v, "shape"):
+                shape = v.shape
+            elif hasattr(v, "__len__") and not isinstance(v, (str, bytes)):
+                # 对 list/tuple 等可迭代但无 shape 的对象，显示长度
+                shape = f"len={len(v)}"
+            else:
+                shape = "no shape (scalar or unsupported)"
+
+            print(f"{key_path}: {shape}")
 
 
 class SACAgent:
@@ -19,6 +59,7 @@ class SACAgent:
         self,
         policy: SACPolicy,
         optimizers: Dict[str, Optimizer],
+        env_feature_map: Dict[str, str] | None,
         lr_schedulers=None,
         grad_clip_norm: float = 1.0,
     ):
@@ -26,17 +67,16 @@ class SACAgent:
         self.optimizers = optimizers
         self.lr_schedulers = lr_schedulers
         self.grad_clip_norm = grad_clip_norm
-
+        self.env_feature_map = env_feature_map
 
     @classmethod
-    def create_pixels(cls, cfg: TrainRLServerPipelineConfig, features, rename_map: bool) -> SACAgent:
-        # policy_cls = get_policy_class(cfg.type)
-        # features = env_to_policy_features(env_cfg) features from env or ds_meta
+    def create_pixels(cls, cfg: TrainRLServerPipelineConfig):
+        features = env_to_policy_features(cfg.env)
         policy_cls = SACPolicy
         policy_cfg = cfg.policy
 
         kwargs = {}
-        if not cfg.pretrained_path:
+        if not cfg.resume:
             logging.warning(
                 "You are instantiating a policy from scratch and its features are parsed from an environment "
                 "rather than a dataset. Normalization modules inside the policy will have infinite values "
@@ -53,9 +93,9 @@ class SACAgent:
                 for key, ft in features.items()
                 if key not in policy_cfg.output_features
             }
-            kwargs["config"] = policy_cfg
 
-        if policy_cfg.pretrained_path:
+        kwargs["config"] = policy_cfg
+        if cfg.resume and policy_cfg.pretrained_path:
             kwargs["pretrained_name_or_path"] = policy_cfg.pretrained_path
             policy = policy_cls.from_pretrained(**kwargs)
         else:
@@ -67,11 +107,11 @@ class SACAgent:
 
         # policy = torch.compile(policy, mode="reduce-overhead")
 
-        if not rename_map:
+        if not cfg.rename_map:
             validate_visual_features_consistency(policy_cfg, features)
             # TODO: (jadechoghari) - add a check_state(policy_cfg, features) and check_action(policy_cfg, features)
 
-        optimizer_actor = torch.optim.adam(
+        optimizer_actor = torch.optim.Adam(
             params=[
                 p
                 for n, p in policy.actor.named_parameters()
@@ -79,27 +119,47 @@ class SACAgent:
             ],
             lr=cfg.policy.actor_lr,
         )
-        optimizer_critic = torch.optim.adam(
+        optimizer_critic = torch.optim.Adam(
             params=policy.critic_ensemble.parameters(), lr=cfg.policy.critic_lr
         )
 
-        if cfg.policy.num_discrete_actions is not none:
-            optimizer_discrete_critic = torch.optim.adam(
+        if cfg.policy.num_discrete_actions is not None:
+            optimizer_discrete_critic = torch.optim.Adam(
                 params=policy.discrete_critic.parameters(), lr=cfg.policy.critic_lr
             )
-        optimizer_temperature = torch.optim.adam(
+        optimizer_temperature = torch.optim.Adam(
             params=[policy.log_alpha], lr=cfg.policy.critic_lr
         )
-        lr_scheduler = none
+        lr_scheduler = None
         optimizers = {
             "actor": optimizer_actor,
             "critic": optimizer_critic,
             "temperature": optimizer_temperature,
         }
-        if cfg.policy.num_discrete_actions is not none:
+        if cfg.policy.num_discrete_actions is not None:
             optimizers["discrete_critic"] = optimizer_discrete_critic
 
-        return cls(policy=policy, optimizers=optimizers, lr_schedulers=lr_scheduler)
+        start_step = 0
+        if cfg.resume:
+            checkpoint_dir = os.path.join(
+                cfg.output_dir, CHECKPOINTS_DIR, LAST_CHECKPOINT_LINK
+            )
+            logging.info(f"Loading training state from {checkpoint_dir}")
+            try:
+                # Use the utility function from train_utils which loads the optimizer state
+                start_step, optimizers, _ = utils_load_training_state(
+                    Path(checkpoint_dir), optimizers, None
+                )
+                logging.info(f"Resuming from step {start_step}")
+
+            except Exception as e:
+                logging.error(f"Failed to load training state: {e}")
+        return cls(
+            policy=policy,
+            optimizers=optimizers,
+            env_feature_map=cfg.env.features_map,
+            lr_schedulers=lr_scheduler,
+        ), start_step
 
     def get_params(self) -> Dict[str, Any]:
         """获取参数用于网络传输"""
@@ -130,21 +190,9 @@ class SACAgent:
     def replace_params(self, params: Dict[str, Any]):
         """设置参数"""
         if "actor" in params:
-            self.policy.actor.load_state_dict(
-                {k: v.to(self.device) for k, v in params["actor"].items()}
-            )
-        if "critic" in params:
-            self.policy.critic_ensemble.load_state_dict(
-                {k: v.to(self.device) for k, v in params["critic"].items()}
-            )
-        if "target_critic" in params:
-            self.policy.target_critic_ensemble.load_state_dict(
-                {k: v.to(self.device) for k, v in params["target_critic"].items()}
-            )
-        if "discrete_critic" in params and hasattr(self.policy, "discrete_critic"):
-            self.policy.discrete_critic.load_state_dict(
-                {k: v.to(self.device) for k, v in params["discrete_critic"].items()}
-            )
+            actor_state_dict = move_state_dict_to_device(params["actor"], "cuda")
+            self.policy.actor.load_state_dict(actor_state_dict)
+        # TODO: Consider discrete param
 
     @torch.no_grad()
     def sample_actions(
@@ -155,8 +203,8 @@ class SACAgent:
         """采样动作"""
         self.policy.eval()
         obs_tensor = self._prepare_observations(observations)
-
-        actions = self.policy.select_action(batch=obs_tensor, noise=not argmax)
+        # Default is random val for argmax = False, change TanhMultivariateNormalDiag
+        actions = self.policy.select_action(batch=obs_tensor)
 
         if isinstance(actions, torch.Tensor):
             actions = actions.cpu().numpy()
@@ -183,7 +231,6 @@ class SACAgent:
         """更新网络，返回训练 info"""
         self.policy.train()
         batch = self._prepare_batch(batch)
-
         forward_batch = {
             "action": batch["actions"],
             "reward": batch["rewards"],
@@ -255,18 +302,22 @@ class SACAgent:
 
         return training_info
 
+    def update_target_networks(self):
+        self.policy.update_target_networks()
+
+    # Move data to tensor, similar to DeviceProcessor
     def _prepare_observations(
         self, observations: Dict[str, Any]
     ) -> Dict[str, torch.Tensor]:
         obs_tensor = {}
         for k, v in observations.items():
             if isinstance(v, np.ndarray):
-                t = torch.from_numpy(v).float().to(self.device)
+                t = torch.from_numpy(v).float().to("cuda")
                 if t.ndim == 1 or t.ndim == 3:
                     t = t.unsqueeze(0)
                 obs_tensor[k] = t
             elif isinstance(v, torch.Tensor):
-                obs_tensor[k] = v.to(self.device)
+                obs_tensor[k] = v.to("cuda")
             else:
                 obs_tensor[k] = v
         return obs_tensor
@@ -276,11 +327,14 @@ class SACAgent:
             if isinstance(v, dict):
                 return {k: convert(vv) for k, vv in v.items()}
             elif isinstance(v, np.ndarray):
-                return torch.from_numpy(v).float().to(self.device)
+                v = np.squeeze(v)
+                return torch.from_numpy(v).float().to("cuda")
             elif isinstance(v, torch.Tensor):
-                return v.to(self.device)
+                v = v.squeeze()
+                return v.to("cuda")
             elif hasattr(v, "unfreeze"):
                 return convert(dict(v.unfreeze()))
             return v
 
+        _unpack(batch)
         return convert(batch)

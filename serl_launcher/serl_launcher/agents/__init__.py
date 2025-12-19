@@ -1,11 +1,5 @@
-from .continuous.bc import BCAgent
-from .continuous.sac import SACAgent
-from .continuous.sac_hybrid_single import SACAgentHybridSingleArm
-from .continuous.sac_hybrid_dual import SACAgentHybridDualArm
+from .continuous.lerobot_sac_agent import SACAgent
 
 agents = {
-    "bc": BCAgent,
     "sac": SACAgent,
-    "sac_hybrid_single": SACAgentHybridSingleArm,
-    "sac_hybrid_dual": SACAgentHybridDualArm,
 }

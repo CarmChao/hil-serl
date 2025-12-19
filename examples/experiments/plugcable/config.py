@@ -1,32 +1,27 @@
 import os
+
 import gymnasium as gym
-import jax
-import jax.numpy as jnp
-
 import numpy as np
-from serl_launcher.wrappers.serl_obs_wrappers import (
-    SERLObsWrapper,
-    RemoveImageKeyWrapper,
-)
-from serl_launcher.wrappers.chunking import ChunkingWrapper
-from serl_launcher.networks.reward_classifier import load_classifier_func
-
 from experiments.config import DefaultTrainingConfig
-from ros_robot_env.robot_env import DefaultEnvConfig
-from ros_robot_env.robot_env import RobotRosEnv
 from experiments.wrapper import (
-    GripperPenaltyWrapper,
     ExpertIntervWrapper,
-    TimePenaltyWrapper,
     ForcePenaltyWrapper,
+    GripperPenaltyWrapper,
     JitterPenaltyWrapper,
-)
-from franka_env.envs.wrappers import (
-    MultiCameraBinaryRewardClassifierWrapper,
-    SpacemouseIntervention,
+    TimePenaltyWrapper,
 )
 from franka_env.envs.relative_env import RelativeFrame
-from franka_env.envs.wrappers import Quat2EulerWrapper
+from franka_env.envs.wrappers import (
+    MultiCameraBinaryRewardClassifierWrapper,
+    Quat2EulerWrapper,
+    SpacemouseIntervention,
+)
+from ros_robot_env.robot_env import DefaultEnvConfig, RobotRosEnv
+from serl_launcher.wrappers.chunking import ChunkingWrapper
+from serl_launcher.wrappers.serl_obs_wrappers import (
+    RemoveImageKeyWrapper,
+    SERLObsWrapper,
+)
 
 USE_FORCE_PENALTY = True
 USE_TIME_PENALTY = True
@@ -35,28 +30,34 @@ USE_JITTER_PENALTY = True
 
 class RightEnvConfig(DefaultEnvConfig):
     TASK = "plugcable"
-    ARM = "marvin_B"
+    ARM = "dobot"
     CAMERAS = {
-        "wrist": "/camera_l/color/image_raw",  # "/camera_r/color/image_raw",
-        "wrist2": "/camera_r/color/image_raw",  # "/camera_l/color/image_raw",
+        "observation.images.wrist": "/2/camera/color/image_raw",  # "/camera_r/color/image_raw",
         # "side": "/wrist/color/image_raw",
     }
-    DEPTH_CAMERAS = {
-    }
+    DEPTH_CAMERAS = {}
+    DEPTH_CAMERAS = {}
     IMAGE_CROP = {
-    "wrist": lambda img: img[0:315, 259:640],  #camera_l
-    "wrist2": lambda img: img[0:328, 271:639],   #camera_r
-    "cls": lambda img: img[7:277, 247:646],     
+        "observation.images.wrist": lambda img: img[0:315, 259:640],  # camera_l
+        "wrist2": lambda img: img[0:328, 271:639],  # camera_r
+        "cls": lambda img: img[7:277, 247:646],
     }
     cls_keys = ["wrist2"]
     CLS_CAMERAS = {
-         "wrist2cls": "/2/camera/color/image_raw",
-     }
-    RESET_POSE = np.array([0.443025173626766,  -0.14085340511992737,0.22050729975461944, 0.00, 0, 0.5 * np.pi]) #x,z,y
-    #ABS_POSE_LIMIT_LOW = np.array([0.42, -0.23, 0.08, -0.1, -0.02, 0.5 * np.pi - 0.2])
-    #ABS_POSE_LIMIT_HIGH = np.array([0.48, -0.16, 0.15, 0.1, 0.02, 0.5 * np.pi + 0.2])
-    ABS_POSE_LIMIT_LOW = np.array([0.40, -0.23, 0.20, -0.1, -0.02, 0.5 * np.pi - 0.2])
-    ABS_POSE_LIMIT_HIGH = np.array([0.50, -0.13, 0.40, 0.1, 0.02, 0.5 * np.pi + 0.2])
+        "wrist2cls": "/2/camera/color/image_raw",
+    }
+    RESET_POSE = np.array(
+        [
+            0.443025173626766,
+            -0.14085340511992737,
+            0.22050729975461944,
+            0.00,
+            0,
+            0.5 * np.pi,
+        ]
+    )  # x,z,y
+    # ABS_POSE_LIMIT_LOW = np.array([0.42, -0.23, 0.08, -0.1, -0.02, 0.5 * np.pi - 0.2])
+    # ABS_POSE_LIMIT_HIGH = np.array([0.48, -0.16, 0.15, 0.1, 0.02, 0.5 * np.pi + 0.2])
     gripper_open = 0.4
     gripper_close = 0
 
@@ -65,7 +66,7 @@ class RightEnvConfig(DefaultEnvConfig):
     RANDOM_RY_RANGE = 0.02
     ACTION_SCALE = (0.02, 0.05, 1)
     DISPLAY_IMAGE = True
-    MAX_EPISODE_LENGTH = 250
+    MAX_EPISODE_LENGTH = 50
 
     FORCE_PARAM = {
         "fc_mode": [1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0],
@@ -80,7 +81,7 @@ class RightEnvConfig(DefaultEnvConfig):
 
 class TrainConfig(DefaultTrainingConfig):
     RESET_POSE = np.array([0.61, -0.031, 0.245, -np.pi, 0.03, np.pi])
-    image_keys = ["wrist", "wrist2"]
+    image_keys = ["observation.images.wrist"]
     classifier_keys = ["cls", "wrist2"]
     proprio_keys = [
         "tcp_pose",
@@ -89,7 +90,7 @@ class TrainConfig(DefaultTrainingConfig):
         "tcp_torque",
     ]
     buffer_period = 1000
-    checkpoint_period = 1000
+    checkpoint_period = 100
     steps_per_update = 50
     encoder_type = "resnet-pretrained"
     setup_mode = "single-arm-learned-gripper"
@@ -112,7 +113,7 @@ class TrainConfig(DefaultTrainingConfig):
         env = Quat2EulerWrapper(env)
         env = SERLObsWrapper(env, proprio_keys=self.proprio_keys)
         env = ChunkingWrapper(env, obs_horizon=1, act_exec_horizon=None)
-        classifier = True
+        classifier = False
         if classifier and self.classifier_keys is not None:
             env = MultiCameraBinaryRewardClassifierWrapper(
                 env=env,

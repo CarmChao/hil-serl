@@ -1,25 +1,27 @@
 """Gym Interface for Franka"""
 
-import os
-import numpy as np
-import gymnasium as gym
-import cv2
 import copy
-from scipy.spatial.transform import Slerp
-import time
-import requests
+import os
 import queue
 import threading
-from datetime import datetime
+import time
 from collections import OrderedDict
+from datetime import datetime
 from typing import Dict
+
+import cv2
+import gymnasium as gym
+import numpy as np
+import requests
 from colorama import Fore, Style
 from franka_env.utils.rotations import euler_2_quat, quat_2_euler
 from franka_env.utils.transformations import calculate_offset_toolcoordinate
-# 添加ROS相关导入
-
-from scipy.spatial.transform import Rotation as R
 from scipy.interpolate import interp1d
+
+# 添加ROS相关导入
+from scipy.spatial.transform import Rotation as R
+from scipy.spatial.transform import Slerp
+
 from ros_robot_env.ros_robot_interface import RobotRosInterface
 
 
@@ -128,7 +130,7 @@ class RobotRosEnv(gym.Env):
                 ),
                 "images": gym.spaces.Dict(
                     {
-                        key: gym.spaces.Box(0, 255, shape=(128, 128, 3), dtype=np.uint8)
+                        key: gym.spaces.Box(0, 255, shape=(3, 128, 128), dtype=np.uint8)
                         for key in {**config.CAMERAS, **config.DEPTH_CAMERAS}
                     }
                 ),
@@ -192,15 +194,15 @@ class RobotRosEnv(gym.Env):
             # ).as_quat()
             rotvec = action[3:6] * self.action_scale[1]  # 旋转向量
             rot_delta = R.from_rotvec(rotvec)  # 旋转增量
-            #print(f"nextpos before delta {self.nextpos}")
+            # print(f"nextpos before delta {self.nextpos}")
             new_rot = rot_delta * R.from_quat(self.nextpos[3:])  # 更新旋转部分
             self.nextpos[3:] = new_rot.as_quat()
             gripper_action = action[6] * self.action_scale[2]
-            #print(f"pos before clip: {self.nextpos}")
+            # print(f"pos before clip: {self.nextpos}")
             if self.control_arm:
                 self.robot.send_gripper_command(gripper_action)
                 cliped_pos = self.clip_safety_box(self.nextpos)
-                #print(f"cliped quat: {cliped_pos[3:]}")
+                # print(f"cliped quat: {cliped_pos[3:]}")
                 # cliped_pos[3:] = [0.035341, 0.70622, -0.035341, 0.70622]
                 self.robot.send_pos_command(cliped_pos)
                 self.curr_path_length += 1
@@ -323,9 +325,7 @@ class RobotRosEnv(gym.Env):
                 -self.random_xz_range, self.random_xz_range, (1,)
             )
             reset_pose[2] += rand_z
-            rand_yaw = np.random.uniform(
-                -self.random_ry_range, self.random_ry_range
-            )
+            rand_yaw = np.random.uniform(-self.random_ry_range, self.random_ry_range)
             reset_pose[5] += rand_yaw
             print(f"Random val: x: {rand_x}, z: {rand_z}, yaw: {rand_yaw}")
         quat = R.from_euler("xzy", reset_pose[3:]).as_quat()
@@ -397,7 +397,7 @@ class RobotRosEnv(gym.Env):
         timeout = self.cal_timeout(current_pose, reset_pose)
         self.interpolate_move(waypoints, timeout=timeout)
         time.sleep(0.5)
-        if hasattr(self.config, 'RESET_JOINT'):
+        if hasattr(self.config, "RESET_JOINT"):
             self.robot.send_joint_command(self.config.RESET_JOINT)
             print("joint reset")
             time.sleep(1.0)
@@ -418,7 +418,7 @@ class RobotRosEnv(gym.Env):
             joint_reset = True
 
         self.go_to_reset(joint_reset=joint_reset)
-        #self.robot.reset_robot_force_config()
+        # self.robot.reset_robot_force_config()
         self.curr_path_length = 0
 
         obs = self._get_obs()

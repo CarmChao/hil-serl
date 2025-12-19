@@ -3,10 +3,10 @@ from typing import Iterable, Optional, Tuple
 
 import gymnasium as gym
 import numpy as np
+from gymnasium.spaces import Box
+
 from serl_launcher.data.dataset import DatasetDict, _sample
 from serl_launcher.data.replay_buffer import ReplayBuffer
-from flax.core import frozen_dict
-from gymnasium.spaces import Box
 
 
 class MemoryEfficientReplayBuffer(ReplayBuffer):
@@ -20,7 +20,7 @@ class MemoryEfficientReplayBuffer(ReplayBuffer):
         include_grasp_penalty: Optional[bool] = False,
         include_acc_penalty: Optional[bool] = False,
         include_act_penalty: Optional[bool] = False,
-        include_force_penalty: Optional[bool] = False,  
+        include_force_penalty: Optional[bool] = False,
     ):
         self.pixel_keys = pixel_keys
 
@@ -104,7 +104,7 @@ class MemoryEfficientReplayBuffer(ReplayBuffer):
         keys: Optional[Iterable[str]] = None,
         indx: Optional[np.ndarray] = None,
         pack_obs_and_next_obs: bool = False,
-    ) -> frozen_dict.FrozenDict:
+    ):
         """Samples from the replay buffer.
 
         Args:
@@ -141,7 +141,6 @@ class MemoryEfficientReplayBuffer(ReplayBuffer):
         keys = list(keys)
         keys.remove("observations")
         batch = super().sample(batch_size, keys, indx)
-        batch = batch.unfreeze()
 
         obs_keys = self.dataset_dict["observations"].keys()
         obs_keys = list(obs_keys)
@@ -170,5 +169,4 @@ class MemoryEfficientReplayBuffer(ReplayBuffer):
                 if "next_observations" in keys:
                     batch["next_observations"][pixel_key] = obs_pixels[:, 1:, ...]
 
-        return frozen_dict.freeze(batch)
-
+        return batch

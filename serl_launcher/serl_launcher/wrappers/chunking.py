@@ -3,15 +3,30 @@ from typing import Optional
 
 import gymnasium as gym
 import gymnasium.spaces
-import jax
 import numpy as np
 
 
+
+# remove the dependency on jax
 def stack_obs(obs):
+    """
+    将观测列表堆叠成字典
+    """
     dict_list = {k: [dic[k] for dic in obs] for k in obs[0]}
-    return jax.tree_map(
-        lambda x: np.stack(x), dict_list, is_leaf=lambda x: isinstance(x, list)
-    )
+
+    # 替换 jax.tree_map
+    def stack_leaves(d):
+        result = {}
+        for k, v in d.items():
+            if isinstance(v, list):
+                result[k] = np.stack(v)
+            elif isinstance(v, dict):
+                result[k] = stack_leaves(v)
+            else:
+                result[k] = v
+        return result
+
+    return stack_leaves(dict_list)
 
 
 def space_stack(space: gym.Space, repeat: int):

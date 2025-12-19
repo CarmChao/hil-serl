@@ -2,8 +2,8 @@ import collections
 from typing import Any, Iterator, Optional, Sequence, Tuple, Union
 
 import gymnasium as gym
-import jax
 import numpy as np
+
 from serl_launcher.data.dataset import Dataset, DatasetDict
 
 
@@ -62,22 +62,25 @@ class ReplayBuffer(Dataset):
         )
 
         if include_next_actions:
-            dataset_dict['next_actions'] = np.empty((capacity, *action_space.shape), dtype=action_space.dtype)
-            dataset_dict['next_intvn'] = np.empty((capacity,), dtype=bool)
-            
+            dataset_dict["next_actions"] = np.empty(
+                (capacity, *action_space.shape), dtype=action_space.dtype
+            )
+            dataset_dict["next_intvn"] = np.empty((capacity,), dtype=bool)
+
         if include_label:
-            dataset_dict['labels'] = np.empty((capacity,), dtype=int)
-        
+            dataset_dict["labels"] = np.empty((capacity,), dtype=int)
+
         if include_grasp_penalty:
-            dataset_dict['grasp_penalty'] = np.empty((capacity,), dtype=np.float32)
-        
+            dataset_dict["grasp_penalty"] = np.empty((capacity,), dtype=np.float32)
+
         if include_acc_penalty:
-            dataset_dict['acc_penalty'] = np.empty((capacity,), dtype=np.float32)
+            dataset_dict["acc_penalty"] = np.empty((capacity,), dtype=np.float32)
         if include_act_penalty:
-            dataset_dict['act_penalty'] = np.empty((capacity,), dtype=np.float32)
+            dataset_dict["act_penalty"] = np.empty((capacity,), dtype=np.float32)
         if include_force_penalty:
-            dataset_dict['force_penalty'] = np.empty((capacity,), dtype=np.float32)
-        
+            dataset_dict["force_penalty"] = np.empty((capacity,), dtype=np.float32)
+            dataset_dict["force_penalty"] = np.empty((capacity,), dtype=np.float32)
+
         super().__init__(dataset_dict)
 
         self._size = 0
@@ -94,14 +97,13 @@ class ReplayBuffer(Dataset):
         self._size = min(self._size + 1, self._capacity)
 
     def get_iterator(self, queue_size: int = 2, sample_args: dict = {}, device=None):
-        # See https://flax.readthedocs.io/en/latest/_modules/flax/jax_utils.html#prefetch_to_device
-        # queue_size = 2 should be ok for one GPU.
         queue = collections.deque()
 
+        # TODO: put data to gpu implement by pytorch
         def enqueue(n):
             for _ in range(n):
                 data = self.sample(**sample_args)
-                queue.append(jax.device_put(data, device=device))
+                queue.append(data)
 
         enqueue(queue_size)
         while queue:

@@ -1,10 +1,7 @@
 from functools import partial
 from typing import Dict, Iterable, Optional, Tuple, Union
 
-import jax
-import jax.numpy as jnp
 import numpy as np
-from flax.core import frozen_dict
 from gymnasium.utils import seeding
 
 DataType = Union[np.ndarray, Dict[str, "DataType"]]
@@ -81,7 +78,7 @@ class Dataset(object):
         batch_size: int,
         keys: Optional[Iterable[str]] = None,
         indx: Optional[np.ndarray] = None,
-    ) -> frozen_dict.FrozenDict:
+    ):
         if indx is None:
             if hasattr(self.np_random, "integers"):
                 indx = self.np_random.integers(len(self), size=batch_size)
@@ -99,34 +96,34 @@ class Dataset(object):
             else:
                 batch[k] = self.dataset_dict[k][indx]
 
-        return frozen_dict.freeze(batch)
+        return batch
 
-    def sample_jax(self, batch_size: int, keys: Optional[Iterable[str]] = None):
-        if not hasattr(self, "rng"):
-            self.rng = jax.random.PRNGKey(self._seed or 42)
+    # def sample_jax(self, batch_size: int, keys: Optional[Iterable[str]] = None):
+    #    if not hasattr(self, "rng"):
+    #        self.rng = jax.random.PRNGKey(self._seed or 42)
 
-            if keys is None:
-                keys = self.dataset_dict.keys()
+    #        if keys is None:
+    #            keys = self.dataset_dict.keys()
 
-            # jax_dataset_dict = {k: self.dataset_dict[k] for k in keys}
-            # jax_dataset_dict = jax.device_put(jax_dataset_dict)
+    #        # jax_dataset_dict = {k: self.dataset_dict[k] for k in keys}
+    #        # jax_dataset_dict = jax.device_put(jax_dataset_dict)
 
-            @jax.jit
-            def _sample_jax(rng, src, max_indx: int):
-                key, rng = jax.random.split(rng)
-                indx = jax.random.randint(key, (batch_size,), minval=0, maxval=max_indx)
-                return (
-                    rng,
-                    indx.max(),
-                    jax.tree_map(lambda d: jnp.take(d, indx, axis=0), src),
-                )
+    #        @jax.jit
+    #        def _sample_jax(rng, src, max_indx: int):
+    #            key, rng = jax.random.split(rng)
+    #            indx = jax.random.randint(key, (batch_size,), minval=0, maxval=max_indx)
+    #            return (
+    #                rng,
+    #                indx.max(),
+    #                jax.tree_map(lambda d: jnp.take(d, indx, axis=0), src),
+    #            )
 
-            self._sample_jax = _sample_jax
+    #        self._sample_jax = _sample_jax
 
-        self.rng, indx_max, sample = self._sample_jax(
-            self.rng, self.dataset_dict, len(self)
-        )
-        return indx_max, sample
+    #    self.rng, indx_max, sample = self._sample_jax(
+    #        self.rng, self.dataset_dict, len(self)
+    #    )
+    #    return indx_max, sample
 
     def split(self, ratio: float) -> Tuple["Dataset", "Dataset"]:
         assert 0 < ratio and ratio < 1

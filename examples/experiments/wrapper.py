@@ -1,26 +1,22 @@
 import copy
+import ctypes
+import mmap
 import threading
 import time
-from typing import OrderedDict
 from collections import deque
-from colorama import Fore, Style
-from geometry_msgs.msg import Pose
-from sensor_msgs.msg import JointState, Image
-from std_msgs.msg import Float64
-from std_msgs.msg import Header
-
-import jax.numpy as jnp
+from typing import OrderedDict
 
 # from franka_env.utils.rotations import euler_2_quat
 import gymnasium as gym
 import numpy as np
-import requests
-from scipy.spatial.transform import Rotation as R
-
-from gym import Env
-import ctypes
 import posix_ipc
-import mmap
+import requests
+from colorama import Fore, Style
+from geometry_msgs.msg import Pose
+from gymnasium import Env
+from scipy.spatial.transform import Rotation as R
+from sensor_msgs.msg import Image, JointState
+from std_msgs.msg import Float64, Header
 
 
 class ForcePenaltyWrapper(gym.Wrapper):
@@ -56,7 +52,7 @@ class ForcePenaltyWrapper(gym.Wrapper):
     def step(self, action):
         """Modifies the :attr:`env` :meth:`step` reward using :meth:`self.reward`."""
         observation, reward, terminated, truncated, info = self.env.step(action)
-        force_vector = self.env.robot.curr_force[:3]
+        force_vector = self.env.unwrapped.robot.curr_force[:3]
         penalty = self.compute_penalty(force_vector)
         if "force_penalty" not in info:
             info["force_penalty"] = penalty
@@ -243,15 +239,11 @@ class JitterPenaltyWrapper(gym.Wrapper):
         return self.env.reset(**kwargs)
 
 
-import copy
-from scipy.spatial.transform import Rotation as R
-import gymnasium as gym
-import numpy as np
-from gym import Env
 from franka_env.utils.transformations import (
     construct_adjoint_matrix,
     construct_homogeneous_matrix,
 )
+from scipy.spatial.transform import Rotation as R
 
 
 class DualRelativeFrame(gym.Wrapper):
@@ -372,7 +364,7 @@ class DualRelativeFrame(gym.Wrapper):
         Transform action from body(end-effector) frame into into spatial(base) frame
         using the adjoint matrix
         """
-        action = np.array(action)  # in case action is a jax read-only array
+        action = np.array(action)
         if len(action) == 12:
             action[:6] = self.left_adjoint_matrix @ action[:6]
             action[6:] = self.right_adjoint_matrix @ action[6:]
@@ -453,17 +445,17 @@ class ExpertIntervWrapper(gym.ActionWrapper):
         """机械臂上升5厘米并张开夹爪"""
         try:
             # 获取当前位置
-            current_pos = self.env.robot.curr_end_pos.copy()
+            current_pos = self.env.unwrapped.robot.curr_end_pos.copy()
             # 上升5厘米
             lift_pos = current_pos.copy()
             lift_pos[2] += 0.05  # 上升5厘米
 
             # 发送位置命令
-            self.env.robot.send_pos_command(lift_pos)
+            self.env.robot.unwrapped.send_pos_command(lift_pos)
             time.sleep(0.5)  # 等待移动完成
 
             # 张开夹爪
-            self.env.robot.send_gripper_command(1.0)  # 1.0表示张开
+            self.env.robot.unwrapped.send_gripper_command(1.0)  # 1.0表示张开
             time.sleep(0.5)  # 等待夹爪动作完成
 
             # print(f"机械臂已上升至: {lift_pos[:3]}, 夹爪已张开")
@@ -474,7 +466,7 @@ class ExpertIntervWrapper(gym.ActionWrapper):
         """闭合夹爪并回到reset位置"""
         try:
             # 先闭合夹爪
-            self.env.robot.send_gripper_command(-1.0)  # -1.0表示闭合
+            self.env.robot.unwrapped.send_gripper_command(-1.0)  # -1.0表示闭合
             time.sleep(1.0)  # 等待夹爪闭合
 
             # 回到reset位置

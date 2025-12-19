@@ -1,32 +1,31 @@
-import os
-import numpy as np
-import gymnasium as gym
-import cv2
 import copy
-from scipy.spatial.transform import Rotation
-from scipy.spatial.transform import Slerp
-import time
-import requests
+import os
 import queue
 import threading
-from datetime import datetime
+import time
 from collections import OrderedDict
-from typing import Dict
+from datetime import datetime
 from functools import partial
-from cv_bridge import CvBridge
+from typing import Dict
 
+import cv2
+import gymnasium as gym
+import numpy as np
+import requests
 import rospy
-from geometry_msgs.msg import Pose
-from geometry_msgs.msg import Twist, WrenchStamped, Vector3
-from sensor_msgs.msg import JointState, Image
-from std_msgs.msg import Float64
-from std_msgs.msg import Int32
-from std_msgs.msg import Header
 from colorama import Fore, Style
 from franka_env.utils.rotations import euler_2_quat, quat_2_euler
+from geometry_msgs.msg import Pose, Twist, Vector3, WrenchStamped
+from scipy.spatial.transform import Rotation, Slerp
+from sensor_msgs.msg import Image, JointState
+from std_msgs.msg import Float64, Header, Int32
 
-from marvin_robot.srv import ConfigForceMode
-from marvin_robot.srv import ConfigForceModeRequest
+# from marvin_robot.srv import ConfigForceMode
+# from marvin_robot.srv import ConfigForceModeRequest
+
+
+# from marvin_robot.srv import ConfigForceMode
+# from marvin_robot.srv import ConfigForceModeRequest
 
 
 class ImageDisplayer(threading.Thread):
@@ -94,6 +93,32 @@ class DefaultEnvConfig:
 ##############################################################################
 
 
+def imgmsg_to_cv2(img_msg):
+    if img_msg.encoding == "bgr8":
+        dtype, n_channels = np.uint8, 3
+    elif img_msg.encoding == "rgb8":
+        dtype, n_channels = np.uint8, 3
+    elif img_msg.encoding == "mono8":
+        dtype, n_channels = np.uint8, 1
+    else:
+        raise ValueError(f"Unsupported encoding: {img_msg.encoding}")
+
+    # 将字节数据转为 numpy 数组
+    im = np.frombuffer(img_msg.data, dtype=dtype)
+
+    # reshape 成图像形状
+    if n_channels == 1:
+        im = im.reshape((img_msg.height, img_msg.width))
+    else:
+        im = im.reshape((img_msg.height, img_msg.width, n_channels))
+
+    # 如果是 rgb8，转为 bgr8（OpenCV 默认 BGR）
+    if img_msg.encoding == "rgb8":
+        im = cv2.cvtColor(im, cv2.COLOR_RGB2BGR)
+
+    return im
+
+
 class RobotRosInterface:
     def __init__(self, config):
         self.update_config(config)
@@ -105,7 +130,6 @@ class RobotRosInterface:
         self.curr_force = [0.0] * 6
         self.curr_gripper_pos = [0.0]
         self.wrist_img = {}
-        self.cv_bridge = CvBridge()
         self.display_image = True
 
         # Left arm
@@ -136,7 +160,8 @@ class RobotRosInterface:
     def curr_ep(self):
         return self.curr_end_pos
 
-    def set_position_mode(self, arm='B'):
+    def set_position_mode(self, arm="B"):
+        return
         mode = 1
         drage_type = 0
         cart_k = [400, 1000, 400, 20, 20, 20, 10]
@@ -144,13 +169,15 @@ class RobotRosInterface:
         gripper_force = 0.5
         res = self.send_config_request(arm, mode, cart_k, cart_d, gripper_force)
 
-    def set_impendence_mode(self, cart_k, cart_d, arm='B'):
+    def set_impendence_mode(self, cart_k, cart_d, arm="B"):
+        return
         mode = 3
         drage_type = 0
         gripper_force = 0.5
         res = self.send_config_request(arm, mode, cart_k, cart_d, gripper_force)
 
     def set_force_mode(self, arm):
+        return
         mode = 2
         drage_type = 0
         gripper_force = 0.5
@@ -158,7 +185,10 @@ class RobotRosInterface:
         cart_d = [0.6, 0.6, 0.6, 0.6, 0.6, 0.6, 1]
         res = self.send_config_request(arm, mode, cart_k, cart_d, gripper_force)
 
-    def send_config_request(self, arm, mode, cart_k, cart_d, gripper_force, drag_type=0):
+    def send_config_request(
+        self, arm, mode, cart_k, cart_d, gripper_force, drag_type=0
+    ):
+        return
         """
         发送力控配置请求
         """
@@ -183,10 +213,9 @@ class RobotRosInterface:
             rospy.logerr("服务调用失败: %s", e)
             return False
 
-
     def reset_robot_force_config(self):
         return
-        #try:
+        # try:
         #    fc_mode = [1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0]
         #    fc_mass = [500, 500, 500, 20, 10, 20]
         #    fc_damping = [600, 600, 600, 100, 100, 100]
@@ -203,13 +232,13 @@ class RobotRosInterface:
         #    config_force = rospy.ServiceProxy('/set_force_param', ConfigForce)
         #    resp = config_force(fc_mode=fc_mode, fc_mass=fc_mass, fc_damping=fc_damping, fc_stiffness=fc_stiffness, fc_speed=fc_speed, gripper_force=gripper_force)
         #    print("Service call:", resp.res)
-        #except rospy.ServiceException as e:
+        # except rospy.ServiceException as e:
         #    print("Service call failed:", e)
 
     def set_force_config(self):
         return
-        #return
-        #try:
+        # return
+        # try:
         #    fc_mode = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
         #    fc_mass = [500, 500, 500, 20, 10, 20]
         #    fc_damping = [600, 600, 600, 100, 100, 100]
@@ -219,9 +248,9 @@ class RobotRosInterface:
         #    config_force = rospy.ServiceProxy('/set_force_param', ConfigForce)
         #    resp = config_force(fc_mode=fc_mode, fc_mass=fc_mass, fc_damping=fc_damping, fc_stiffness=fc_stiffness, fc_speed=fc_speed, gripper_force=gripper_force)
         #    print("Service call:", resp.res)
-        #except rospy.ServiceException as e:
+        # except rospy.ServiceException as e:
         #    print("Service call failed:", e)
-        #time.sleep(2)
+        # time.sleep(2)
 
     def init_pub_sub_node(self):
         print("Init node")
@@ -277,8 +306,8 @@ class RobotRosInterface:
         self.joint_pub = rospy.Publisher(
             self.topic_prefix + "/control_joint", JointState, queue_size=1
         )
-        
-        #Left arm hack name
+
+        # Left arm hack name
         self.left_end_pose_euler_sub = rospy.Subscriber(
             "marvin_A" + "/end_pose_quat", Pose, self.update_curr_left_end_pos
         )
@@ -297,15 +326,14 @@ class RobotRosInterface:
         # Important for update first frame data
         time.sleep(0.5)
 
-
-        rospy.wait_for_service('set_arm_force_param')
-        try:
-            # 创建服务代理
-            self.config_force_mode = rospy.ServiceProxy('set_arm_force_param', ConfigForceMode)
-            rospy.loginfo("力控配置服务连接成功")
-        except rospy.ServiceException as e:
-            rospy.logerr("创建服务代理失败: %s", e)
-            sys.exit(1)
+        # rospy.wait_for_service("set_arm_force_param")
+        # try:
+        #    # 创建服务代理
+        #    self.config_force_mode = rospy.ServiceProxy('set_arm_force_param', ConfigForceMode)
+        #    rospy.loginfo("力控配置服务连接成功")
+        # except rospy.ServiceException as e:
+        #    rospy.logerr("创建服务代理失败: %s", e)
+        #    sys.exit(1)
 
     def move_z(self, dz):
         target_pose = copy.deepcopy(self.curr_end_pos)
@@ -328,7 +356,7 @@ class RobotRosInterface:
         self.curr_end_pos = np.array(end_pose)
         # joint_angle = self.compute_ik(end_pose)
         # print(f"pos: {end_pose}\n")
-        
+
     def update_curr_left_joint(self, joint_state):
         self.curr_left_joint = list(joint_state.position)
         # print(f"joint state: {self.curr_joint}")
@@ -370,7 +398,9 @@ class RobotRosInterface:
         self.grip_status = status.data
 
     def img_callback(self, image, key):
-        cv_image = self.cv_bridge.imgmsg_to_cv2(image, desired_encoding="bgr8")
+        cv_image = imgmsg_to_cv2(image)
+        if image.encoding == "rgb8":
+            cv_image = cv2.cvtColor(cv_image, cv2.COLOR_RGB2BGR)
         cropped_rgb = (
             self.config.IMAGE_CROP[key](cv_image)
             if key in self.config.IMAGE_CROP
@@ -379,7 +409,7 @@ class RobotRosInterface:
 
         resized = cv2.resize(cropped_rgb, (128, 128))
         self.wrist_img[key] = resized
-         #TODO(jq): split to cls crop and obs crop
+        # TODO(jq): split to cls crop and obs crop
         # if key == self.classifier:
         #    key += "cls"
         # cv_image = self.cv_bridge.imgmsg_to_cv2(image, desired_encoding="bgr8")
@@ -391,8 +421,10 @@ class RobotRosInterface:
         # resized = cv2.resize(cropped_rgb, (128, 128))
         # self.wrist_img[key] = resized
         # print("dict wrist_img now have 5 imgs")
+
     def depth_img_callback(self, image, key):
-        cv_image = self.cv_bridge.imgmsg_to_cv2(image, desired_encoding="passthrough")
+        # TODO consider depth format
+        cv_image = imgmsg_to_cv2(image)
         cropped_rgb = (
             self.config.IMAGE_CROP[key](cv_image)
             if key in self.config.IMAGE_CROP
@@ -416,7 +448,7 @@ class RobotRosInterface:
         ) = pos[3:]
         self.end_pose_pub.publish(pose)
 
-    def movel(self, pos: np.ndarray, arm='B'):
+    def movel(self, pos: np.ndarray, arm="B"):
         """Internal function to send position command to the robot."""
         pose = Pose()
         pose.position.x, pose.position.y, pose.position.z = pos[:3]
@@ -426,13 +458,13 @@ class RobotRosInterface:
             pose.orientation.z,
             pose.orientation.w,
         ) = pos[3:]
-        #self.movel_end_pose_pub.publish(pose)
-        if arm == 'B':
+        # self.movel_end_pose_pub.publish(pose)
+        if arm == "B":
             self.end_pose_pub.publish(pose)
-        if arm == 'A':
+        if arm == "A":
             self.left_end_pose_pub.publish(pose)
 
-    def send_joint_command(self, joint: np.ndarray, arm='B'):
+    def send_joint_command(self, joint: np.ndarray, arm="B"):
         joint_state_msg = JointState()
         joint_state_msg.header = Header()
         joint_state_msg.header.stamp = rospy.Time.now()
@@ -445,31 +477,30 @@ class RobotRosInterface:
             "joint5",
         ]
         joint_state_msg.position = joint
-        if arm == 'B':
+        if arm == "B":
             self.joint_pub.publish(joint_state_msg)
         else:
             self.left_joint_pub.publish(joint_state_msg)
 
-    def send_gripper_command(self, pos: float, arm='B', mode="binary"):
+    def send_gripper_command(self, pos: float, arm="B", mode="binary"):
         """Internal function to send gripper command to the robot."""
         if mode == "binary":
             if (
-                (pos <= -0.5)
+                pos <= -0.5
                 # and (self.curr_gripper_pos[0] > 0.85)
                 # and (time.time() - self.last_gripper_act > self.gripper_sleep)
             ):  # close gripper
                 # specified for nong fu shan quan bottole
-                if arm == 'B':
+                if arm == "B":
                     self.gripper_pub.publish(self.gripper_close)
                 else:
                     self.left_gripper_pub.publish(self.gripper_close)
                 self.last_gripper_act = time.time()
             elif (
-                pos
-                >= 0.5
+                pos >= 0.5
                 # and (self.curr_gripper_pos[0] < 0.85)
             ):  # open gripper
-                if arm == 'B':
+                if arm == "B":
                     self.gripper_pub.publish(self.gripper_open)
                 else:
                     self.gripper_pub.publish(self.gripper_open)
@@ -491,15 +522,18 @@ class RobotRosInterface:
             "grip_status": self.grip_status,
         }
         if self.display_image:
-            display_key = ['wrist', 'wrist2','cls']
+            display_key = ["observation.images.wrist", "wrist2", "cls"]
             dis_images = {}
             for key in display_key:
                 if key in self.wrist_img.keys():
-                    dis_images[key] = self.wrist_img[key]
+                    dis_images[key] = self.wrist_img[key].copy()
             if not self.img_queue.empty():
                 try:
                     self.img_queue.get_nowait()
                 except queue.Empty:
                     pass
             self.img_queue.put(dis_images)
+
+        for key in self.wrist_img.keys():
+            self.wrist_img[key] = self.wrist_img[key].transpose(2, 0, 1)
         return copy.deepcopy(dict(images=self.wrist_img, state=state_observation))
