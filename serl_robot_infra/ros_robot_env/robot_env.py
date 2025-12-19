@@ -1,9 +1,4 @@
-"""Gym Interface for Franka"""
-
-import copy
 import os
-import queue
-import threading
 import time
 from collections import OrderedDict
 from datetime import datetime
@@ -12,17 +7,14 @@ from typing import Dict
 import cv2
 import gymnasium as gym
 import numpy as np
-import requests
 from colorama import Fore, Style
-from franka_env.utils.rotations import euler_2_quat, quat_2_euler
+from franka_env.utils.rotations import euler_2_quat
 from franka_env.utils.transformations import calculate_offset_toolcoordinate
 from scipy.interpolate import interp1d
 
 # 添加ROS相关导入
 from scipy.spatial.transform import Rotation as R
 from scipy.spatial.transform import Slerp
-
-from ros_robot_env.ros_robot_interface import RobotRosInterface
 
 
 class DefaultEnvConfig:
@@ -194,16 +186,12 @@ class RobotRosEnv(gym.Env):
             # ).as_quat()
             rotvec = action[3:6] * self.action_scale[1]  # 旋转向量
             rot_delta = R.from_rotvec(rotvec)  # 旋转增量
-            # print(f"nextpos before delta {self.nextpos}")
             new_rot = rot_delta * R.from_quat(self.nextpos[3:])  # 更新旋转部分
             self.nextpos[3:] = new_rot.as_quat()
             gripper_action = action[6] * self.action_scale[2]
-            # print(f"pos before clip: {self.nextpos}")
             if self.control_arm:
                 self.robot.send_gripper_command(gripper_action)
                 cliped_pos = self.clip_safety_box(self.nextpos)
-                # print(f"cliped quat: {cliped_pos[3:]}")
-                # cliped_pos[3:] = [0.035341, 0.70622, -0.035341, 0.70622]
                 self.robot.send_pos_command(cliped_pos)
                 self.curr_path_length += 1
         except Exception as e:
@@ -216,12 +204,6 @@ class RobotRosEnv(gym.Env):
         return ob, int(reward), False, done, {"succeed": reward}
 
     def compute_reward(self, obs):
-        # tool_tip_pose = calculate_tool_tip_with_matrix(obs["state"]["tcp_pose"],tool_length=0.152,x_offset=0)
-        # # if tool_tip_pose[1] < 0.02308:
-        # #     return 1
-        # print(f"tool tip pose: {tool_tip_pose}")
-        # if np.abs(tool_tip_pose[0] - 0.6805) < 0.01:
-        #     return 1
         return 0
 
     def adjust_quaternion_pitch(self, quat, target_pitch, target_roll):

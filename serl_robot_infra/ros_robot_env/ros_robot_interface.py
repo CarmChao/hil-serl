@@ -1,22 +1,14 @@
 import copy
-import os
 import queue
 import threading
 import time
-from collections import OrderedDict
-from datetime import datetime
 from functools import partial
 from typing import Dict
 
 import cv2
-import gymnasium as gym
 import numpy as np
-import requests
 import rospy
-from colorama import Fore, Style
-from franka_env.utils.rotations import euler_2_quat, quat_2_euler
-from geometry_msgs.msg import Pose, Twist, Vector3, WrenchStamped
-from scipy.spatial.transform import Rotation, Slerp
+from geometry_msgs.msg import Pose, Twist, WrenchStamped
 from sensor_msgs.msg import Image, JointState
 from std_msgs.msg import Float64, Header, Int32
 
@@ -43,51 +35,11 @@ class ImageDisplayer(threading.Thread):
                 continue
 
             frame = np.concatenate(
-                [
-                    cv2.resize(v, (128, 128))
-                    for k, v in img_array.items()
-                    if "full" not in k
-                ],
+                [v.transpose(1, 2, 0) for k, v in img_array.items()],
                 axis=1,
             )
             cv2.imshow(self.name, frame)
             cv2.waitKey(1)
-
-
-##############################################################################
-
-
-class DefaultEnvConfig:
-    """Default configuration for FrankaEnv. Fill in the values below."""
-
-    ARM = "left"
-    CAMERAS: Dict = {
-        "wrist": "127122270572",
-    }
-    DEPTH_CAMERAS: Dict = {}
-    IMAGE_CROP: dict[str, callable] = {}
-    TARGET_POSE: np.ndarray = np.zeros((6,))
-    GRASP_POSE: np.ndarray = np.zeros((6,))
-    REWARD_THRESHOLD: np.ndarray = np.zeros((6,))
-    ACTION_SCALE = np.zeros((3,))
-    RESET_POSE = np.zeros((6,))
-    RANDOM_RESET = False
-    RANDOM_XY_RANGE = (0.0,)
-    RANDOM_RZ_RANGE = (0.0,)
-    ABS_POSE_LIMIT_HIGH = np.zeros((6,))
-    ABS_POSE_LIMIT_LOW = np.zeros((6,))
-    COMPLIANCE_PARAM: Dict[str, float] = {}
-    RESET_PARAM: Dict[str, float] = {}
-    PRECISION_PARAM: Dict[str, float] = {}
-    LOAD_PARAM: Dict[str, float] = {
-        "mass": 0.0,
-        "F_x_center_load": [0.0, 0.0, 0.0],
-        "load_inertia": [0, 0, 0, 0, 0, 0, 0, 0, 0],
-    }
-    DISPLAY_IMAGE: bool = True
-    GRIPPER_SLEEP: float = 0.6
-    MAX_EPISODE_LENGTH: int = 100
-    JOINT_RESET_PERIOD: int = 0
 
 
 ##############################################################################
@@ -399,8 +351,6 @@ class RobotRosInterface:
 
     def img_callback(self, image, key):
         cv_image = imgmsg_to_cv2(image)
-        if image.encoding == "rgb8":
-            cv_image = cv2.cvtColor(cv_image, cv2.COLOR_RGB2BGR)
         cropped_rgb = (
             self.config.IMAGE_CROP[key](cv_image)
             if key in self.config.IMAGE_CROP
@@ -408,19 +358,7 @@ class RobotRosInterface:
         )
 
         resized = cv2.resize(cropped_rgb, (128, 128))
-        self.wrist_img[key] = resized
-        # TODO(jq): split to cls crop and obs crop
-        # if key == self.classifier:
-        #    key += "cls"
-        # cv_image = self.cv_bridge.imgmsg_to_cv2(image, desired_encoding="bgr8")
-        # cropped_rgb = (
-        #     self.config.IMAGE_CROP[key](cv_image)
-        #     if key in self.config.IMAGE_CROP
-        #     else cv_image
-        # )
-        # resized = cv2.resize(cropped_rgb, (128, 128))
-        # self.wrist_img[key] = resized
-        # print("dict wrist_img now have 5 imgs")
+        self.wrist_img[key] = resized.transpose(2, 0, 1)  # CHW, for torch
 
     def depth_img_callback(self, image, key):
         # TODO consider depth format
@@ -515,8 +453,6 @@ class RobotRosInterface:
             "tcp_pose": self.curr_end_pos,
             "tcp_vel": self.curr_vel,
             "gripper_pose": self.curr_gripper_pos,
-            # "tcp_force": self.currforce,
-            # "tcp_torque": self.currtorque,
             "tcp_force": self.curr_force[:3],
             "tcp_torque": self.curr_force[3:],
             "grip_status": self.grip_status,
@@ -534,6 +470,4 @@ class RobotRosInterface:
                     pass
             self.img_queue.put(dis_images)
 
-        for key in self.wrist_img.keys():
-            self.wrist_img[key] = self.wrist_img[key].transpose(2, 0, 1)
         return copy.deepcopy(dict(images=self.wrist_img, state=state_observation))

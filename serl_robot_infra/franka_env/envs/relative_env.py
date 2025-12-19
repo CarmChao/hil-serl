@@ -8,7 +8,6 @@ from scipy.spatial.transform import Rotation as R
 from franka_env.utils.transformations import (
     construct_adjoint_matrix,
     construct_homogeneous_matrix,
-    construct_homogeneous_matrix_from_euler,
 )
 
 
@@ -31,7 +30,6 @@ class RelativeFrame(gym.Wrapper):
     """
 
     def __init__(self, env: Env, include_relative_pose=True):
-        print("init relative env")
         super().__init__(env)
         self.adjoint_matrix = np.zeros((6, 6))
 
@@ -41,9 +39,7 @@ class RelativeFrame(gym.Wrapper):
             self.T_r_o_inv = np.zeros((4, 4))
 
     def step(self, action: np.ndarray):
-        # print("enter relative step")
         transformed_action = self.transform_action(action)
-        # print(f"transformed action {transformed_action}")
         obs, reward, done, truncated, info = self.env.step(transformed_action)
         info["original_state_obs"] = copy.deepcopy(obs["state"])
 
@@ -221,8 +217,9 @@ class DualRelativeFrame(gym.Wrapper):
             obs["state"]["right/tcp_pose"] = np.concatenate(
                 (right_p_b_r, right_theta_b_r)
             )
-            obs["state"]["right/tcp_pose"] = np.concatenate((right_p_b_r, right_theta_b_r))
-
+            obs["state"]["right/tcp_pose"] = np.concatenate(
+                (right_p_b_r, right_theta_b_r)
+            )
 
         return obs
 
