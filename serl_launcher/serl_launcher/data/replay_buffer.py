@@ -3,6 +3,7 @@ from typing import Any, Iterator, Optional, Sequence, Tuple, Union
 
 import gymnasium as gym
 import numpy as np
+import torch
 
 from serl_launcher.data.dataset import Dataset, DatasetDict
 
@@ -99,14 +100,30 @@ class ReplayBuffer(Dataset):
     def get_iterator(self, queue_size: int = 2, sample_args: dict = {}, device=None):
         queue = collections.deque()
 
-        # TODO: put data to gpu implement by pytorch
+        def _to_device(batch):
+            # 批量处理：利用 pin_memory 和 non_blocking
+            if isinstance(batch, dict):
+                return {k: _to_device(v) for k, v in batch.items()}
+            elif isinstance(batch, np.ndarray):
+                # 将 numpy 转为 tensor 并固定内存，然后异步推送到 GPU
+                return (
+                    torch.from_numpy(batch)
+                    .pin_memory()
+                    .to(device, non_blocking=True)
+                    .float()
+                )
+            return batch
+
         def enqueue(n):
             for _ in range(n):
                 data = self.sample(**sample_args)
-                queue.append(data)
+                # 在 PyTorch 中，这里是关键：
+                # 我们直接把整个 batch 搬运的任务交给 CUDA Stream
+                queue.append(_to_device(data))
 
         enqueue(queue_size)
         while queue:
+            # 此时得到的 batch 极大概率已经在 GPU 上准备好了
             yield queue.popleft()
             enqueue(1)
 

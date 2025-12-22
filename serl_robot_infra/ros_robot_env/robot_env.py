@@ -172,6 +172,7 @@ class RobotRosEnv(gym.Env):
 
     def step(self, action: np.ndarray) -> tuple:
         """standard gym step function."""
+        print(f"get action {action}")
         start_time = time.time()
         action = np.clip(action, self.action_space.low, self.action_space.high)
         self.nextpos = self.robot.curr_end_pos.copy()

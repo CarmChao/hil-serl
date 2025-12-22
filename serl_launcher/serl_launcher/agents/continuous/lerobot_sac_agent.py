@@ -336,5 +336,9 @@ class SACAgent:
                 return convert(dict(v.unfreeze()))
             return v
 
-        _unpack(batch)
-        return convert(batch)
+        batch = _unpack(batch)
+        for key, value in batch["observations"].items():
+            batch["observations"][key] = value.squeeze()
+        for key, value in batch["next_observations"].items():
+            batch["next_observations"][key] = value.squeeze()
+        return batch

@@ -1,14 +1,14 @@
 output_dir: ./lerobot_output
 job_name: plug_cable
 eval_mode: false
-resume: true
+resume: false
 seed: 42
 num_workers: 4
 batch_size: 256
 steps: 100000
-log_freq: 100
+log_freq: 500
 save_checkpoint: true
-save_freq: 100
+save_freq: 1000
 optimizer:
     #optimizer config
 scheduler:
@@ -30,6 +30,9 @@ env:
         observation.images.wrist:
             type: VISUAL
             shape: [3, 128, 128]
+        observation.images.wrist_2:
+            type: VISUAL
+            shape: [3, 128, 128]
         state:
             type: STATE
             shape: [18]
@@ -38,6 +41,7 @@ env:
             shape: [6]
     features_map:
         observation.images.wrist: observation.images.wrist
+        observation.images.wrist_2: observation.images.wrist_2
         state: observation.state
         action: action
 policy:
@@ -54,59 +58,18 @@ policy:
         observation.images.wrist:
             type: "VISUAL"
             shape: [3, 128, 128]
+        observation.images.wrist_2:
+            type: "VISUAL"
+            shape: [3, 128, 128]
         state:
             type: "STATE"
             shape: [18]
     output_features:
         action:
             type: "ACTION"
-            shape: [3]
+            shape: [6]
     device: "cuda"
     use_amp: false
-    dataset_stats:
-        wrist:
-            mean: [0.485, 0.456, 0.406]
-            std: [0.229, 0.224, 0.225]
-        state:
-            min:
-                [
-                    -15.0,
-                    -20.0,
-                    10.0,
-                    65.0,
-                    0.0,
-                    0.0,
-                    -40.0,
-                    -60.0,
-                    -50.0,
-                    -80.0,
-                    -10.0,
-                    -110.0,
-                    0.26,
-                    -0.06,
-                    0.25,
-                ]
-            max:
-                [
-                    15.0,
-                    15.0,
-                    40.0,
-                    110.0,
-                    0.5,
-                    31.0,
-                    53.0,
-                    61.0,
-                    67.0,
-                    90.0,
-                    6.0,
-                    100.0,
-                    0.32,
-                    0.06,
-                    0.35,
-                ]
-        action:
-            min: [-1.0, -1.0, -1.0]
-            max: [1.0, 1.0, 1.0]
     num_discrete_actions: 3
     storage_device: "cuda"
     vision_encoder_name: "helper2424/resnet10"
@@ -116,7 +79,7 @@ policy:
     online_steps: 1000000
     online_buffer_capacity: 30000
     offline_buffer_capacity: 10000
-    online_step_before_learning: 10
+    online_step_before_learning: 100
     policy_update_freq: 1
     discount: 0.97
     async_prefetch: false

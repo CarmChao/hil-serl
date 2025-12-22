@@ -55,6 +55,7 @@ from serl_launcher.utils.lerobot_launcher import (
     make_wandb_logger,
 )
 from serl_launcher.utils.timer_utils import Timer
+from serl_launcher.utils.train_utils import concat_batches
 from termcolor import colored
 
 gl_save_checkpoint = False
@@ -230,6 +231,8 @@ def actor(cfg, agent, start_step, data_store, intvn_data_store, env):
     demo_transitions = []
 
     obs, _ = env.reset()
+    # for key, value in obs.items():
+    #    obs[key] = value.squeeze()
     # TODO remap obs in other place:
     # obs["observation.images.wrist"] = obs.pop("wrist")
     done = False
@@ -258,6 +261,8 @@ def actor(cfg, agent, start_step, data_store, intvn_data_store, env):
         # Step environment
         with timer.context("step_env"):
             next_obs, reward, done, truncated, info = env.step(actions)
+            # for key, value in next_obs.items():
+            #    next_obs[key] = value.squeeze()
             if "left" in info:
                 info.pop("left")
             if "right" in info:
@@ -273,10 +278,9 @@ def actor(cfg, agent, start_step, data_store, intvn_data_store, env):
             else:
                 already_intervened = False
             running_return = (
-                reward
-                + info["grasp_penalty"]
-                + info["acc_penalty"]
-                + info["force_penalty"]
+                reward + info["grasp_penalty"]
+                if "grasp_penalty" in info
+                else 0 + info["acc_penalty"] + info["force_penalty"]
             )
 
             transition = dict(
@@ -295,6 +299,7 @@ def actor(cfg, agent, start_step, data_store, intvn_data_store, env):
                 transition["force_penalty"] = info["force_penalty"]
             if "act_penalty" in info:
                 transition["act_penalty"] = info["act_penalty"]
+
             data_store.insert(transition)
             transitions.append(copy.deepcopy(transition))
             if already_intervened:
@@ -392,12 +397,14 @@ def learner(cfg, agent, replay_buffer, start_step, demo_buffer, wandb_logger=Non
             "batch_size": cfg.batch_size,
             "pack_obs_and_next_obs": True,
         },
+        device="cuda",
     )
     demo_iterator = demo_buffer.get_iterator(
         sample_args={
             "batch_size": cfg.batch_size // 2,
             "pack_obs_and_next_obs": True,
         },
+        device="cuda",
     )
 
     # wait till the replay buffer is filled with enough data
@@ -415,8 +422,24 @@ def learner(cfg, agent, replay_buffer, start_step, demo_buffer, wandb_logger=Non
     global gl_stop_state
     learner_hz = 10
     utd_ratio = cfg.policy.utd_ratio
+    # import torch
+    # from torch.profiler import ProfilerActivity, profile, record_function, schedule
+
+    ## 定义 profiling schedule: wait 2 步, warmup 2 步, active 4 步
+    # profiler_schedule = schedule(wait=2, warmup=2, active=5, repeat=1)
+
+    # with profile(
+    #    activities=[ProfilerActivity.CPU, ProfilerActivity.CUDA],
+    #    schedule=profiler_schedule,
+    #    on_trace_ready=torch.profiler.tensorboard_trace_handler("./log/sac_profile"),
+    #    record_shapes=True,  # 记录 tensor shape，有助于分析内存
+    #    profile_memory=True,  # 记录内存分配（CPU/GPU）
+    #    with_stack=True,  # 记录 Python 调用栈（方便定位代码位置）
+    # ) as prof:
     for step in tqdm.tqdm(
-        range(start_step, cfg.policy.online_steps), dynamic_ncols=True, desc="learner"
+        range(start_step, cfg.policy.online_steps),
+        dynamic_ncols=True,
+        desc="learner",
     ):
         # run n-1 critic updates and 1 critic + actor update.
         # This makes training on GPU faster by reducing the large batch transfer time from CPU to GPU
@@ -426,27 +449,23 @@ def learner(cfg, agent, replay_buffer, start_step, demo_buffer, wandb_logger=Non
         for critic_step in range(utd_ratio - 1):
             with timer.context("sample_replay_buffer"):
                 batch = next(replay_iterator)
-                # demo_batch = next(demo_iterator)
-                # batch = concat_batches(batch, demo_batch, axis=0)
+                demo_batch = next(demo_iterator)
+                batch = concat_batches(batch, demo_batch, axis=0)
 
             with timer.context("train_critics"):
-                # print("before update critic")
                 critics_info = agent.update(
                     batch,
                     networks_to_update=train_critic_networks_to_update,
                 )
-                # print("after update critic")
 
         with timer.context("train"):
             batch = next(replay_iterator)
-            # demo_batch = next(demo_iterator)
-            # batch = concat_batches(batch, demo_batch, axis=0)
-            # print("before update actor")
+            demo_batch = next(demo_iterator)
+            batch = concat_batches(batch, demo_batch, axis=0)
             update_info = agent.update(
                 batch,
                 networks_to_update=train_networks_to_update,
             )
-            # print("after update actor")
         # publish the updated network
         agent.update_target_networks()
         if (
@@ -470,6 +489,7 @@ def learner(cfg, agent, replay_buffer, start_step, demo_buffer, wandb_logger=Non
             gl_save_checkpoint = False
         update_end_t = time.time()
         time.sleep(max(0.0, 1.0 / learner_hz - (update_end_t - update_start_t)))
+        # prof.step()
 
 
 def send_actor_policy(train_server, policy):

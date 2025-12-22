@@ -30,13 +30,14 @@ class RightEnvConfig(DefaultEnvConfig):
     TASK = "plugcable"
     ARM = "dobot"
     CAMERAS = {
-        "observation.images.wrist": "/2/camera/color/image_raw",  # "/camera_r/color/image_raw",
-        # "side": "/wrist/color/image_raw",
+        "observation.images.wrist": "/camera_l/color/image_raw",  # "/camera_r/color/image_raw",
+        "observation.images.wrist_2": "/camera_r/color/image_raw",  # "/camera_r/color/image_raw",
     }
     DEPTH_CAMERAS = {}
     DEPTH_CAMERAS = {}
     IMAGE_CROP = {
         "observation.images.wrist": lambda img: img[0:315, 259:640],  # camera_l
+        "observation.images.wrist_2": lambda img: img[0:315, 259:640],  # camera_l
         "wrist2": lambda img: img[0:328, 271:639],  # camera_r
         "cls": lambda img: img[7:277, 247:646],
     }
@@ -64,7 +65,7 @@ class RightEnvConfig(DefaultEnvConfig):
     RANDOM_RY_RANGE = 0.02
     ACTION_SCALE = (0.02, 0.05, 1)
     DISPLAY_IMAGE = True
-    MAX_EPISODE_LENGTH = 50
+    MAX_EPISODE_LENGTH = 150
 
     FORCE_PARAM = {
         "fc_mode": [1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0],
@@ -114,7 +115,7 @@ class TrainConfig(DefaultTrainingConfig):
         # if not sample:
         #    env = RemoveImageKeyWrapper(env, keys_to_remove=self.classifier_keys[0])
         # env = GripperPenaltyWrapper(env, penalty=-0.02)
-        env = GripperPenaltyWrapper(env, penalty=-0.02)
+        # env = GripperPenaltyWrapper(env, penalty=-0.02)
         if USE_FORCE_PENALTY:
             env = ForcePenaltyWrapper(env)
         if USE_TIME_PENALTY:
