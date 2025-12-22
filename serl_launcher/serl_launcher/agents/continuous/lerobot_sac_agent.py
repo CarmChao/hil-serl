@@ -231,11 +231,19 @@ class SACAgent:
         """更新网络，返回训练 info"""
         self.policy.train()
         batch = self._prepare_batch(batch)
+
+        observation_features, next_observation_features = self.get_observation_features(
+            observations=batch["observations"],
+            next_observations=batch["next_observations"],
+        )
+
         forward_batch = {
             "action": batch["actions"],
             "reward": batch["rewards"],
             "state": batch["observations"],
+            "observation_feature": observation_features,
             "next_state": batch["next_observations"],
+            "next_observation_feature": next_observation_features,
             "done": batch.get(
                 "dones", 1.0 - batch.get("masks", torch.ones_like(batch["rewards"]))
             ),
@@ -301,6 +309,39 @@ class SACAgent:
             training_info["temperature"] = self.policy.temperature
 
         return training_info
+
+    def get_observation_features(
+        self, observations: torch.Tensor, next_observations: torch.Tensor
+    ) -> tuple[torch.Tensor | None, torch.Tensor | None]:
+        """
+        Get observation features from the policy encoder. It act as cache for the observation features.
+        when the encoder is frozen, the observation features are not updated.
+        We can save compute by caching the observation features.
+
+        Args:
+            policy: The policy model
+            observations: The current observations
+            next_observations: The next observations
+
+        Returns:
+            tuple: observation_features, next_observation_features
+        """
+
+        if (
+            self.policy.config.vision_encoder_name is None
+            or not self.policy.config.freeze_vision_encoder
+        ):
+            return None, None
+
+        with torch.no_grad():
+            observation_features = self.policy.actor.encoder.get_cached_image_features(
+                observations
+            )
+            next_observation_features = (
+                self.policy.actor.encoder.get_cached_image_features(next_observations)
+            )
+
+        return observation_features, next_observation_features
 
     def update_target_networks(self):
         self.policy.update_target_networks()

@@ -659,6 +659,10 @@ def handle_resume_logic(
 
 @parser.wrap()
 def main(cfg: TrainRLServerPipelineConfig):
+    import torch
+
+    torch.set_float32_matmul_precision("high")
+
     use_ros2 = False
     if use_ros2:
         import rclpy

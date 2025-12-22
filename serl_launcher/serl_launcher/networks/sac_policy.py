@@ -92,7 +92,6 @@ class SACPolicy(
 
         observations_features = None
         if self.shared_encoder and self.actor.encoder.has_images:
-            print("encode feature")
             observations_features = self.actor.encoder.get_cached_image_features(batch)
         actions, _, _ = self.actor(batch, observations_features)
 
@@ -265,6 +264,9 @@ class SACPolicy(
             next_action_preds, next_log_probs, _ = self.actor(
                 next_observations, next_observation_features
             )
+            # if self.config.use_torch_compile:
+            #    next_action_preds = next_action_preds.clone()
+            #    next_log_probs = next_log_probs.clone()
 
             # 2- compute q targets
             q_targets = self.critic_forward(
@@ -406,6 +408,9 @@ class SACPolicy(
         observation_features: Tensor | None = None,
     ) -> Tensor:
         actions_pi, log_probs, _ = self.actor(observations, observation_features)
+        # if self.config.use_torch_compile:
+        #    actions_pi = actions_pi.clone()
+        #    log_probs = log_probs.clone()
 
         q_preds = self.critic_forward(
             observations=observations,
@@ -453,8 +458,8 @@ class SACPolicy(
         self.critic_target.load_state_dict(self.critic_ensemble.state_dict())
 
         if self.config.use_torch_compile:
-            self.critic_ensemble = torch.compile(self.critic_ensemble)
-            self.critic_target = torch.compile(self.critic_target)
+            self.critic_ensemble = torch.compile(self.critic_ensemble, mode="default")
+            self.critic_target = torch.compile(self.critic_target, mode="default")
 
         if self.config.num_discrete_actions is not None:
             self._init_discrete_critics()
@@ -490,6 +495,9 @@ class SACPolicy(
             encoder_is_shared=self.shared_encoder,
             **asdict(self.config.policy_kwargs),
         )
+
+        if self.config.use_torch_compile:
+            self.actor = torch.compile(self.actor, mode="default")
 
         self.target_entropy = self.config.target_entropy
         if self.target_entropy is None:
@@ -785,10 +793,6 @@ class CriticEnsemble(nn.Module):
         actions: torch.Tensor,
         observation_features: torch.Tensor | None = None,
     ) -> torch.Tensor:
-        device = get_device_from_parameters(self)
-        # Move each tensor in observations to device
-        observations = {k: v.to(device) for k, v in observations.items()}
-
         obs_enc = self.encoder(observations, cache=observation_features)
 
         inputs = torch.cat([obs_enc, actions], dim=-1)
@@ -843,8 +847,6 @@ class DiscreteCritic(nn.Module):
         observations: torch.Tensor,
         observation_features: torch.Tensor | None = None,
     ) -> torch.Tensor:
-        device = get_device_from_parameters(self)
-        observations = {k: v.to(device) for k, v in observations.items()}
         obs_enc = self.encoder(observations, cache=observation_features)
         return self.output_layer(self.net(obs_enc))
 
@@ -930,8 +932,6 @@ class Policy(nn.Module):
 
     def get_features(self, observations: torch.Tensor) -> torch.Tensor:
         """Get encoded features from observations"""
-        device = get_device_from_parameters(self)
-        observations = observations.to(device)
         if self.encoder is not None:
             with torch.inference_mode():
                 return self.encoder(observations)
@@ -1057,16 +1057,6 @@ class SpatialLearnedEmbeddings(nn.Module):
         kernel_expanded = self.kernel.unsqueeze(0)  # [1, C, H, W, F]
 
         # Element-wise multiplication and spatial reduction
-        output = (features_expanded * kernel_expanded).sum(
-            dim=(2, 3)
-        )  # Sum over H,W dimensions
-        kernel_expanded = self.kernel.unsqueeze(0)  # [1, C, H, W, F]
-
-        # Element-wise multiplication and spatial reduction
-        output = (features_expanded * kernel_expanded).sum(
-            dim=(2, 3)
-        )  # Sum over H,W dimensions
-
         output = (features_expanded * kernel_expanded).sum(
             dim=(2, 3)
         )  # Sum over H,W dimensions

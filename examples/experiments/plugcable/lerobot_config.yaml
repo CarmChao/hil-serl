@@ -49,6 +49,7 @@ policy:
     pretrained_path: "./lerobot_output/checkpoints/last/pretrained_model"
     n_obs_steps: 1
     is_actor: true
+    use_torch_compile: true
     normalization_mapping:
         VISUAL: "MEAN_STD"
         STATE: "MIN_MAX"
